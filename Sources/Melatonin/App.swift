@@ -233,7 +233,7 @@ struct SettingsScreen:View {
             } header:{T("power")}
         case .triggers:
             Toggle(L("pause"),isOn:$model.pauseTriggers)
-            Menu(L("pause.time")) { ForEach([10,30,60,120],id:\.self) {n in Button("\(n) "+L("min")){model.pause(forMinutes:Double(n)}};Button(L("indefinite")){model.pause(forMinutes:nil)};Button(L("resume")){model.resumeTriggers()} }
+            Menu(L("pause.time")) { ForEach([10,30,60,120],id:\.self) {n in Button("\(n) "+L("min")){model.pause(forMinutes:Double(n))}};Button(L("indefinite")){model.pause(forMinutes:nil)};Button(L("resume")){model.resumeTriggers()} }
             if let date=model.pauseUntil,model.pauseTriggers{Text(date.formatted(date:.omitted,time:.shortened)).foregroundStyle(.secondary)}
             T("triggers.help").font(.caption).foregroundStyle(.secondary)
             ForEach($model.triggers){$rule in
