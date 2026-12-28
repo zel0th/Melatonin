@@ -79,3 +79,44 @@ public struct SessionRecord: Codable, Identifiable {
     public init(_ s: Session, at date: Date) { start = s.started; end = max(s.started,date); origin = s.origin }
     public var duration: TimeInterval { end.timeIntervalSince(start) }
 }
+
+// MARK: - Production-facing storage change gate
+public struct MediaIdentity: Codable, Equatable, Hashable {
+    public let uuid: String
+    public let bsd: String
+    public let registryID: UInt64
+    public init(uuid: String, bsd: String, registryID: UInt64) {
+        self.uuid = uuid.lowercased(); self.bsd = bsd; self.registryID = registryID
+    }
+}
+public struct IdentifiedVolume: Equatable {
+    public let identity: MediaIdentity
+    public let volume: Volume
+    public init(identity: MediaIdentity, volume: Volume) { self.identity = identity; self.volume = volume }
+}
+public enum DiskChange: Equatable { case mount, unmount }
+public enum DiskChangeResult: Equatable { case verified(MediaIdentity), skipped, unknown }
+
+public enum DiskChangeGate {
+    // All attached candidates (even unmounted/unsafe ones) must be supplied.
+    public static func unique(_ all: [IdentifiedVolume]?, uuid: String) -> IdentifiedVolume? {
+        guard UUID(uuidString: uuid) != nil, let all = all else { return nil }
+        let matches = all.filter { $0.identity.uuid == uuid.lowercased() }
+        guard matches.count == 1, let match = matches.first, match.identity.registryID != 0,
+              match.volume.id == match.identity.uuid, match.volume.safe else { return nil }
+        return match
+    }
+    public static func perform(uuid: String, operation: DiskChange, expected: MediaIdentity? = nil,
+                               snapshot: () -> [IdentifiedVolume]?,
+                               apply: (MediaIdentity, DiskChange) -> Bool?) -> DiskChangeResult {
+        guard let before = unique(snapshot(), uuid: uuid),
+              expected.map({ $0 == before.identity }) ?? true,
+              (before.volume.mountPath != nil) == (operation == .unmount),
+              let rechecked = unique(snapshot(), uuid: uuid), rechecked == before else { return .skipped }
+        // nil means no callback/deadline; false is a reported refusal. Neither proves post-state.
+        guard apply(before.identity, operation) == true else { return .unknown }
+        guard let after = unique(snapshot(), uuid: uuid), after.identity == before.identity,
+              (after.volume.mountPath != nil) == (operation == .mount) else { return .unknown }
+        return .verified(before.identity)
+    }
+}

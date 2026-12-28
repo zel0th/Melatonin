@@ -35,3 +35,35 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(DiskPolicy.remountCandidates([volume()],pending:[id],selected:[id]).isEmpty)
     }
 }
+
+extension CoreTests {
+    func candidate(_ v: Volume, bsd: String = "disk6s1", registry: UInt64 = 42) -> IdentifiedVolume {
+        IdentifiedVolume(identity:MediaIdentity(uuid:v.id,bsd:bsd,registryID:registry),volume:v)
+    }
+    func testLiveGateRefusesDuplicateIncludingUnmounted() {
+        let a=candidate(volume()), clone=candidate(volume(nil),bsd:"disk7s1",registry:51)
+        var calls=0
+        let result=DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{[a,clone]},apply:{_,_ in calls+=1;return true})
+        XCTAssertEqual(result,.skipped);XCTAssertEqual(calls,0)
+        let remount=DiskChangeGate.perform(uuid:id,operation:.mount,expected:clone.identity,snapshot:{[a,clone]},apply:{_,_ in calls+=1;return true})
+        XCTAssertEqual(remount,.skipped);XCTAssertEqual(calls,0)
+    }
+    func testLiveGateRefusesStaleRegistryAndFailedInventory() {
+        let a=candidate(volume()), replacement=candidate(volume(),registry:77)
+        var i=0,calls=0
+        let res=DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{i+=1;return [i==1 ? a:replacement]},apply:{_,_ in calls+=1;return true})
+        XCTAssertEqual(res,.skipped);XCTAssertEqual(calls,0)
+        XCTAssertEqual(DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{nil},apply:{_,_ in calls+=1;return true}),.skipped)
+        XCTAssertEqual(calls,0)
+    }
+    func testLiveGateVerifiesAfterStateAndUnknownTimeout() {
+        let before=candidate(volume()), after=candidate(volume(nil))
+        var count=0,calls=0
+        let res=DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{count+=1;return [count<3 ? before:after]},apply:{identity,operation in XCTAssertEqual(identity,before.identity);XCTAssertEqual(operation,.unmount);calls+=1;return true})
+        XCTAssertEqual(res,.verified(before.identity));XCTAssertEqual(calls,1)
+        XCTAssertEqual(DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{[before]},apply:{_,_ in nil}),.unknown)
+        XCTAssertEqual(DiskChangeGate.perform(uuid:id,operation:.unmount,snapshot:{[before]},apply:{_,_ in true}),.unknown)
+        XCTAssertEqual(DiskChangeGate.perform(uuid:id,operation:.mount,expected:after.identity,snapshot:{[candidate(volume(nil),registry:99)]},apply:{_,_ in calls+=1;return true}),.skipped)
+        XCTAssertEqual(calls,1)
+    }
+}

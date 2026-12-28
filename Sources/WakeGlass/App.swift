@@ -78,6 +78,7 @@ struct Panel:View {
                 Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
             }
             if disks.busy {ProgressView().controlSize(.small)}
+            if !disks.unknown.isEmpty {T("disk.unknown").foregroundStyle(.orange).font(.caption)}
             if !disks.failed.isEmpty {T("disk.error").foregroundStyle(.orange).font(.caption)}
             if !model.issue.isEmpty {T(model.issue).foregroundStyle(.orange).font(.caption)}
             Divider()
@@ -178,6 +179,10 @@ struct SettingsScreen:View {
                 if disks.volumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
                 ForEach(disks.volumes) {v in Toggle(v.name,isOn:Binding(get:{disks.selected.contains(v.id)},set:{ if $0 {disks.selected.insert(v.id)} else {disks.selected.remove(v.id)} })).help(v.id)}
                 Button(L("refresh")){disks.refresh()}.disabled(disks.busy)
+                if !disks.unknown.isEmpty {
+                    T("disk.unknown").foregroundStyle(.orange).font(.caption)
+                    ForEach(disks.unknown.sorted(),id:\.self) {id in HStack {Text(id).font(.caption).textSelection(.enabled); Spacer(); Button(L("disk.acknowledge")) {disks.forgetPending(id)}.disabled(disks.busy)}}
+                }
                 if !disks.pending.isEmpty {
                     T("disk.pending").font(.caption).foregroundStyle(.secondary)
                     ForEach(disks.pending.sorted(),id:\.self){id in HStack {Text(id).font(.caption).textSelection(.enabled); Spacer();Button(L("forget")){disks.forgetPending(id)}}}

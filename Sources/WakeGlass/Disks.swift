@@ -1,84 +1,171 @@
 import AppKit
 import DiskArbitration
 import Foundation
+import IOKit
 import WakeCore
 
-/// Use the system Disk Arbitration mount/unmount service via diskutil. Never use force.
+/// Disk Arbitration default, per-volume operations only. Never force or eject the whole device.
 final class DiskService {
-    enum Failure: Error { case command, timedOut, identity, unsafe, notMounted }
-    private func run(_ arguments: [String], timeout: TimeInterval = 5) throws -> Data {
+    enum Failure: Error { case command, timedOut }
+    private let callbacks = DispatchQueue(label: "com.zel0th.WakeGlass.arbitration")
+    private final class Completion {
+        let session: DASession
+        let disk: DADisk
+        let finished = DispatchSemaphore(value: 0)
+        var accepted = false
+        init(session: DASession, disk: DADisk) { self.session = session; self.disk = disk }
+    }
+    private static let completed: DADiskUnmountCallback = { _, dissenter, context in
+        guard let context = context else { return }
+        let completion = Unmanaged<Completion>.fromOpaque(context).takeRetainedValue()
+        completion.accepted = dissenter == nil
+        completion.finished.signal()
+    }
+    // Read-only system metadata, never a shell or a disk-changing command.
+    private func info(_ key: String, timeout: TimeInterval = 2) -> [String: Any]? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        p.arguments = arguments
+        p.arguments = ["info", "-plist", key]
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("WakeGlass-" + UUID().uuidString)
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw Failure.command }
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return nil }
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let file = try FileHandle(forWritingTo: temporary)
+        guard let file = try? FileHandle(forWritingTo: temporary) else { return nil }
         defer { try? file.close() }
         p.standardOutput = file; p.standardError = FileHandle.nullDevice
         let finished = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in finished.signal() }
-        try p.run()
+        do { try p.run() } catch { return nil }
         guard finished.wait(timeout: .now() + timeout) == .success else {
             if p.isRunning { p.terminate() }
-            throw Failure.timedOut
+            return nil
         }
-        guard p.terminationStatus == 0 else { throw Failure.command }
-        return try Data(contentsOf: temporary)
-    }
-    private func info(_ key: String, timeout: TimeInterval = 4) -> [String: Any]? {
-        guard let data = try? run(["info", "-plist", key], timeout: timeout),
+        guard p.terminationStatus == 0, let data = try? Data(contentsOf: temporary),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
         return plist
     }
-    private func volume(_ d: [String: Any]) -> Volume? {
-        guard let id = (d["VolumeUUID"] as? String), UUID(uuidString: id) != nil else { return nil }
+    private func uuid(_ dict: [String: Any]) -> String? {
+        guard let raw = dict[kDADiskDescriptionVolumeUUIDKey as String] else { return nil }
+        let ref = raw as CFTypeRef
+        guard CFGetTypeID(ref) == CFUUIDGetTypeID() else { return nil }
+        // DiskArbitration documents this value as CFUUID; type checked above.
+        let cf = unsafeBitCast(ref, to: CFUUID.self)
+        guard let s = CFUUIDCreateString(kCFAllocatorDefault, cf) else { return nil }
+        return (s as String).lowercased()
+    }
+    private func mediaID(_ disk: DADisk) -> UInt64? {
+        let media = DADiskCopyIOMedia(disk)
+        guard media != 0 else { return nil }
+        defer { IOObjectRelease(media) }
+        var id: UInt64 = 0
+        guard IORegistryEntryGetRegistryEntryID(media, &id) == KERN_SUCCESS, id != 0 else { return nil }
+        return id
+    }
+    private func description(_ disk: DADisk) -> [String: Any]? { DADiskCopyDescription(disk) as? [String: Any] }
+    private func path(_ dict: [String: Any]) -> String? { (dict[kDADiskDescriptionVolumePathKey as String] as? URL)?.path }
+    private func identity(_ disk: DADisk, _ dict: [String: Any]) -> MediaIdentity? {
+        guard let id = uuid(dict), let bsd = DADiskGetBSDName(disk), let media = mediaID(disk) else { return nil }
+        return MediaIdentity(uuid: id, bsd: String(cString: bsd), registryID: media)
+    }
+    private func volume(_ d: [String: Any], da: [String: Any], id: MediaIdentity) -> Volume {
+        let name = da[kDADiskDescriptionVolumeNameKey as String] as? String ?? id.uuid
+        let mount = path(da)
+        let bad = Volume(id:id.uuid,name:name,mountPath:mount,external:false,physical:false,local:false,protected:true)
+        guard let diskUUID = (d["VolumeUUID"] as? String)?.lowercased(), diskUUID == id.uuid,
+              d["DeviceIdentifier"] as? String == id.bsd,
+              d["MountPoint"] as? String == mount else { return bad }
         let bus = (d["BusProtocol"] as? String ?? "").lowercased()
         let physicalBus = ["usb","thunderbolt","firewire","secure digital","sd","pci-express","pci"].contains(bus)
         let location = (d["DeviceLocation"] as? String ?? "").lowercased()
-        let external = (d["Internal"] as? Bool == false) && location != "internal"
-        let path = d["MountPoint"] as? String
+        let external = d["Internal"] as? Bool == false && location != "internal"
         let role = (d["APFSVolumeRole"] as? String ?? "").lowercased()
         let roles = (d["APFSVolumeRoles"] as? [String] ?? []).map { $0.lowercased() }
         let excluded = ["system","data","preboot","recovery","vm","update","backup"]
-        let protected = path == "/" || excluded.contains(role) || roles.contains(where: { excluded.contains($0) }) || d["Bootable"] as? Bool == true
-        // Explicit physical bus prevents disk images, RAM disks and virtual/network volumes.
-        return Volume(id: id, name: d["VolumeName"] as? String ?? id, mountPath: path,
-                      external: external, physical: physicalBus, local: true, protected: protected)
+        let protected = mount == "/" || excluded.contains(role) || roles.contains(where: { excluded.contains($0) }) || d["Bootable"] as? Bool == true
+        let local = da[kDADiskDescriptionVolumeNetworkKey as String] as? Bool == false
+        return Volume(id: id.uuid, name:name,mountPath:mount,external:external,physical:physicalBus,local:local,protected:protected)
     }
-    func lookup(_ id: String) -> Volume? {
-        guard UUID(uuidString: id) != nil, let dict = info(id), let v = volume(dict), v.id == id.lowercased() else { return nil }
-        return v
+    private struct Attached {
+        let disk: DADisk
+        let da: [String: Any]
+        let identity: MediaIdentity
+    }
+    /// Enumerate IOMedia, not just mounted Finder volumes. A clone with the same UUID must be counted
+    /// even if unmounted or itself an unsafe target. Registry IDs detect media replacement.
+    private func attached(_ session: DASession) -> [Attached]? {
+        guard let match = IOServiceMatching("IOMedia") else { return nil }
+        var iter: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, match, &iter) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iter) }
+        var found: [Attached] = []
+        while true {
+            let item = IOIteratorNext(iter)
+            if item == 0 { break }
+            defer { IOObjectRelease(item) }
+            guard let disk = DADiskCreateFromIOMedia(kCFAllocatorDefault, session, item),
+                  let dict = description(disk) else {
+                // Incomplete enumeration is not evidence that a clone is absent.
+                return nil
+            }
+            if dict[kDADiskDescriptionVolumeUUIDKey as String] == nil {
+                if dict[kDADiskDescriptionVolumeMountableKey as String] as? Bool == true { return nil }
+                continue // A container/whole disk without a filesystem UUID.
+            }
+            guard let id = identity(disk, dict) else { return nil }
+            found.append(Attached(disk:disk,da:dict,identity:id))
+        }
+        // Deduplicate repeated IOKit references without deduplicating *different* media with the same UUID.
+        var seen = Set<MediaIdentity>()
+        return found.filter { seen.insert($0.identity).inserted }
+    }
+    private func snapshot(_ session: DASession, uuid: String, deadline: Date) -> [IdentifiedVolume]? {
+        guard deadline.timeIntervalSinceNow > 0, let all = attached(session) else { return nil }
+        let matches = all.filter { $0.identity.uuid == uuid.lowercased() }
+        // A missing UUID or duplicate means no operation, including an unmounted clone.
+        guard matches.count == 1, let one = matches.first else { return [] }
+        let time = deadline.timeIntervalSinceNow
+        guard time > 0, let d = info(one.identity.bsd, timeout: min(2,time)),
+              let again = description(one.disk), identity(one.disk,again) == one.identity else { return nil }
+        return [IdentifiedVolume(identity:one.identity,volume:volume(d,da:again,id:one.identity))]
     }
     func discover() -> [Volume] {
-        let session = DASessionCreate(kCFAllocatorDefault)
-        guard let session = session else { return [] }
-        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsLocalKey, .volumeIsInternalKey], options: [.skipHiddenVolumes]) ?? []
-        return urls.compactMap { url -> Volume? in
-            guard url.path.hasPrefix("/Volumes/"), let props = try? url.resourceValues(forKeys: [.volumeIsLocalKey, .volumeIsInternalKey]),
-                  props.volumeIsLocal == true, props.volumeIsInternal == false,
-                  let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
-                  let ptr = DADiskGetBSDName(disk) else { return nil }
-            let name = String(cString: ptr)
-            guard let d = info(name), let v = volume(d), v.safe else { return nil }
-            return v
+        guard let session = DASessionCreate(kCFAllocatorDefault), let all = attached(session) else { return [] }
+        let byUUID = Dictionary(grouping: all, by: { $0.identity.uuid })
+        return all.compactMap { one in
+            guard byUUID[one.identity.uuid]?.count == 1, path(one.da) != nil,
+                  let d = info(one.identity.bsd), let again = description(one.disk),
+                  identity(one.disk,again) == one.identity else { return nil }
+            let v = volume(d, da:again, id:one.identity)
+            return v.safe ? v : nil
         }
     }
-    func unmount(_ id: String, deadline: Date) throws {
-        guard deadline.timeIntervalSinceNow > 2, let current = lookup(id), current.safe, current.mountPath != nil else { throw Failure.unsafe }
-        guard deadline.timeIntervalSinceNow > 1 else { throw Failure.timedOut }
-        _ = try run(["unmount", id], timeout: max(1, min(8, deadline.timeIntervalSinceNow)))
-        guard let v = lookup(id), v.safe, v.mountPath == nil else { throw Failure.identity }
-    }
-    func mount(_ id: String) throws {
-        guard let current = lookup(id), current.safe, current.mountPath == nil else { throw Failure.unsafe }
-        _ = try run(["mount", id], timeout: 15)
-        guard let v = lookup(id), v.safe, v.mountPath != nil else { throw Failure.identity }
+    func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date) -> DiskChangeResult {
+        guard let session = DASessionCreate(kCFAllocatorDefault) else { return .skipped }
+        DASessionSetDispatchQueue(session, callbacks)
+        // The callback retains the session until it arrives, even if the bounded wait expires.
+        return DiskChangeGate.perform(uuid: uuid, operation: operation, expected: expected,
+            snapshot: { self.snapshot(session, uuid:uuid, deadline:deadline) },
+            apply: { target, change in
+                guard deadline.timeIntervalSinceNow > 1, let all = self.attached(session) else { return nil }
+                let matches = all.filter { $0.identity.uuid == target.uuid }
+                guard matches.count == 1, let item = matches.first, item.identity == target,
+                      (self.path(item.da) != nil) == (change == .unmount) else { return nil }
+                let completion = Completion(session:session,disk:item.disk)
+                let ctx = Unmanaged.passRetained(completion).toOpaque()
+                if change == .unmount {
+                    DADiskUnmount(item.disk,DADiskUnmountOptions(kDADiskUnmountOptionDefault),Self.completed,ctx)
+                } else {
+                    DADiskMount(item.disk,nil,DADiskMountOptions(kDADiskMountOptionDefault),Self.completed,ctx)
+                }
+                let remaining = max(0,deadline.timeIntervalSinceNow - 0.5)
+                guard completion.finished.wait(timeout: .now()+remaining) == .success else { return nil }
+                return completion.accepted
+            })
     }
 }
 @MainActor final class DiskController: ObservableObject {
     @Published private(set) var volumes: [Volume] = []
     @Published private(set) var pending: Set<String> = []
+    @Published private(set) var unknown: Set<String> = []
     @Published private(set) var busy = false
     @Published private(set) var failed: [String] = []
     @Published var automatic = false { didSet { save() } }
@@ -90,6 +177,9 @@ final class DiskService {
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
     private var refreshRunning = false
+    // Registry IDs are valid for the attached media/current boot only.
+    // Receipts never survive app restart; an interrupted cycle must be reconciled manually.
+    private var receipts: [String: MediaIdentity] = [:]
     init() {
         let d = UserDefaults.standard
         automatic = d.bool(forKey:"disk.auto")
@@ -97,13 +187,15 @@ final class DiskService {
         onDisplaySleep = d.bool(forKey:"disk.onDisplaySleep")
         delay = min(60,max(1,d.object(forKey:"disk.delay") as? Double ?? 5))
         selected = Set(d.stringArray(forKey:"disk.selected") ?? [])
-        pending = Set(d.stringArray(forKey:"disk.pending") ?? [])
+        unknown = Set(d.stringArray(forKey:"disk.unknown") ?? []).union(d.stringArray(forKey:"disk.pending") ?? [])
+        pending = []
+        save()
     }
     private func save() {
         let d = UserDefaults.standard
         d.set(automatic,forKey:"disk.auto"); d.set(remount,forKey:"disk.remount")
         d.set(onDisplaySleep,forKey:"disk.onDisplaySleep"); d.set(delay,forKey:"disk.delay")
-        d.set(Array(selected),forKey:"disk.selected"); d.set(Array(pending),forKey:"disk.pending")
+        d.set(Array(selected),forKey:"disk.selected");d.set(Array(pending),forKey:"disk.pending");d.set(Array(unknown),forKey:"disk.unknown")
     }
     func refresh() {
         guard !refreshRunning, !busy else { return }
@@ -118,20 +210,25 @@ final class DiskService {
         wakeTask?.cancel()
         if (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
         busy = true; failed = []
-        let ids = selected, service = service, deadline = Date().addingTimeInterval(18)
+        let ids = selected.subtracting(unknown).subtracting(pending), service = service, deadline = Date().addingTimeInterval(18)
+        // Journal every attempted UUID before dispatch, so a crash/forced sleep cannot falsely imply no change.
+        unknown.formUnion(ids);save()
         worker.async { [weak self] in
-            var successes = Set<String>(), failures = [String]()
             for id in ids.sorted() {
-                if Date() >= deadline { failures.append(id); continue }
-                if let v = service.lookup(id), v.safe, v.mountPath != nil {
-                    do { try service.unmount(id, deadline: deadline); successes.insert(id) }
-                    catch { failures.append(v.name) }
+                let result = Date() >= deadline ? DiskChangeResult.skipped : service.change(id,operation:.unmount,deadline:deadline)
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch result {
+                    case .verified(let receipt): self.receipts[id]=receipt;self.pending.insert(id);self.unknown.remove(id)
+                    case .skipped:self.unknown.remove(id);self.failed.append(id)
+                    case .unknown:self.failed.append(id)
+                    }
+                    self.save()
                 }
             }
             DispatchQueue.main.async {
                 guard let self = self else { finish(); return }
-                self.pending.formUnion(successes); self.failed = failures; self.busy = false; self.save()
-                self.refresh(); finish()
+                self.busy = false; self.refresh(); finish()
             }
         }
     }
@@ -147,20 +244,26 @@ final class DiskService {
     }
     func mountPending() {
         guard !busy else { scheduleRemount(); return }
+        let ids = pending.intersection(selected).subtracting(unknown)
+        guard !ids.isEmpty else { return }
         busy = true; failed = []
-        let ids = pending.intersection(selected), service = service
+        let service = service, receipts = receipts
+        unknown.formUnion(ids);save()
         worker.async { [weak self] in
-            var successes = Set<String>(), failures = [String]()
             for id in ids.sorted() {
-                guard let v = service.lookup(id), v.safe else { continue } // unplugged: leave pending
-                if v.mountPath != nil { successes.insert(id); continue }
-                do { try service.mount(id); successes.insert(id) } catch { failures.append(v.name) }
+                let result = receipts[id].map { service.change(id,operation:.mount,expected:$0,deadline:Date().addingTimeInterval(18)) } ?? .skipped
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch result {
+                    case .verified: self.receipts.removeValue(forKey:id);self.pending.remove(id);self.unknown.remove(id)
+                    case .skipped: self.unknown.remove(id);self.failed.append(id)
+                    case .unknown: self.failed.append(id)
+                    }
+                    self.save()
+                }
             }
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.pending.subtract(successes); self.failed = failures; self.busy = false; self.save(); self.refresh()
-            }
+            DispatchQueue.main.async { guard let self = self else { return };self.busy = false;self.refresh() }
         }
     }
-    func forgetPending(_ id: String) { pending.remove(id); save() }
+    func forgetPending(_ id: String) { pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id); save() }
 }
