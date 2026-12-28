@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WakeCore
+import WakeDisks
 import ServiceManagement
 import UserNotifications
 import IOKit
@@ -24,6 +25,15 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     @Published var pauseTriggers = false { didSet { persist() } }
     @Published var allowNotifications = false { didSet { persist() } }
     @Published var launchAtLogin = false
+    @Published var startOnLaunch = false { didSet { persist() } }
+    @Published var startOnWake = false { didSet { persist() } }
+    @Published var endOnUserSwitch = false { didSet { persist() } }
+    @Published var pauseLowPower = true { didSet { persist() } }
+    @Published var thermalGuard = true { didSet { persist() } }
+    @Published var pauseUntil: Date? { didSet { persist() } }
+    @Published var dimInactiveIcon = false { didSet { persist() } }
+    @Published var shortTime = false { didSet { persist() } }
+    private var activeTriggerID: UUID?
     @Published var showTime = true { didSet { persist() } }
     @Published var icon = "moon.zzz" { didSet { persist() } }
     @Published var alivePath = "" { didSet { persist() } }
@@ -59,6 +69,12 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         history = Self.decode([SessionRecord].self, d.data(forKey:"history")) ?? []
         hotkeys = Self.decode([String:HotKey].self, d.data(forKey:"hotkeys")) ?? [:]
         launchAtLogin = SMAppService.mainApp.status == .enabled
+        startOnLaunch = d.bool(forKey:"startOnLaunch"); startOnWake = d.bool(forKey:"startOnWake")
+        endOnUserSwitch = d.bool(forKey:"endOnUserSwitch")
+        pauseLowPower = d.object(forKey:"pauseLowPower") as? Bool ?? true
+        thermalGuard = d.object(forKey:"thermalGuard") as? Bool ?? true
+        pauseUntil = d.object(forKey:"pauseUntil") as? Date
+        dimInactiveIcon = d.bool(forKey:"dimInactiveIcon"); shortTime = d.bool(forKey:"shortTime")
         loaded = true
         keys.onAction = { [weak self] id in Task { @MainActor in self?.perform(id) } }
         registerHotKeys()
@@ -66,13 +82,18 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
             DispatchQueue.main.async {
                 guard let self = self else { finish(); return }
                 self.sleeping = true
-                if self.endOnSleep && self.session?.origin == .manual { self.end(suppress: false) }
+                if self.endOnSleep && self.session?.origin != .trigger { self.end(suppress: false) }
                 self.disks.unmountSelected(whenSleeping:true,finish:finish)
             }
         }
         let nc = NSWorkspace.shared.notificationCenter
         observers.append(nc.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in self?.sleeping = false; self?.disks.scheduleRemount(); self?.tick() }
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.sleeping = false; self.disks.scheduleRemount()
+                if self.startOnWake && self.session == nil { self.start(origin: .launchWake) }
+                self.tick()
+            }
         })
         observers.append(nc.addObserver(forName:NSWorkspace.screensDidSleepNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in if self?.disks.onDisplaySleep == true { self?.disks.unmountSelected(whenSleeping:true) } }
@@ -80,12 +101,16 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         observers.append(nc.addObserver(forName:NSWorkspace.screensDidWakeNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in if self?.disks.onDisplaySleep == true { self?.disks.scheduleRemount() } }
         })
+        observers.append(nc.addObserver(forName:NSWorkspace.sessionDidResignActiveNotification,object:nil,queue:.main) { [weak self] _ in
+            Task { @MainActor in if self?.endOnUserSwitch == true, self?.session?.origin != .trigger { self?.end(suppress:false) } }
+        })
         for event in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(nc.addObserver(forName:event,object:nil,queue:.main) { [weak self] _ in Task { @MainActor in self?.disks.refresh() } })
         }
         timer = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         timer?.tolerance = 0.2
         disks.refresh()
+        if startOnLaunch { DispatchQueue.main.async { [weak self] in if self?.session == nil { self?.start(origin:.launchWake) } } }
     }
     private static func decode<T:Decodable>(_ type:T.Type,_ data:Data?) -> T? {
         guard let data=data else {return nil}; return try? JSONDecoder().decode(type,from:data)
@@ -93,6 +118,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private func persist() {
         guard loaded else { return }
         let d=UserDefaults.standard
+        d.set(startOnLaunch,forKey:"startOnLaunch"); d.set(startOnWake,forKey:"startOnWake"); d.set(endOnUserSwitch,forKey:"endOnUserSwitch"); d.set(pauseLowPower,forKey:"pauseLowPower"); d.set(thermalGuard,forKey:"thermalGuard"); d.set(pauseUntil,forKey:"pauseUntil"); d.set(dimInactiveIcon,forKey:"dimInactiveIcon"); d.set(shortTime,forKey:"shortTime")
         d.set(duration,forKey:"duration"); d.set(keepDisplay,forKey:"display"); d.set(lowBattery,forKey:"lowBattery"); d.set(stopOnBattery,forKey:"stopOnBattery")
         d.set(endOnSleep,forKey:"endOnSleep"); d.set(pauseTriggers,forKey:"pauseTriggers"); d.set(allowNotifications,forKey:"notifications")
         d.set(showTime,forKey:"showTime"); d.set(icon,forKey:"icon"); d.set(alivePath,forKey:"alivePath");d.set(aliveInterval,forKey:"aliveInterval")
@@ -113,15 +139,17 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         let content = UNMutableNotificationContent(); content.title="WakeGlass"; content.body=L(key)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
     }
-    func start(minutes:Double?=nil, origin:Session.Origin = .manual, display:Bool?=nil) {
+    func start(minutes:Double?=nil, origin:Session.Origin = .manual, display:Bool?=nil, triggerID:UUID?=nil) {
+        if let stop=guardReason() { issue=stop; return }
         if session != nil { end(suppress:false) }
         let isDisplay=display ?? keepDisplay, mins=minutes ?? duration
         guard assertions.start(display:isDisplay) else { issue="assertion.error"; return }
         let date=Date(); session=Session(started:date,end:mins>0 ? date.addingTimeInterval(mins*60) : nil,origin:origin,keepDisplay:isDisplay)
-        issue=""; notify("notice.start")
+        activeTriggerID=triggerID; issue=""; notify("notice.start")
     }
     func end(suppress:Bool=true) {
-        if suppress { suppressUntilClear.formUnion(matching().map(\.id)) }
+        if suppress, let id=activeTriggerID { suppressUntilClear.insert(id) }
+        activeTriggerID=nil
         if let active=session { history.append(SessionRecord(active,at:Date())); history=Array(history.suffix(300)); notify("notice.end") }
         session=nil; assertions.stop()
     }
@@ -147,22 +175,35 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
             hour:Calendar.current.component(.hour,from:Date()))
         return triggers.filter{$0.matches(e)}
     }
+    private func guardReason() -> String? {
+        let (onAC,battery)=powerState()
+        if onAC==false && (stopOnBattery || (battery.map{Double($0)<=lowBattery} ?? false)) { return "battery.stop" }
+        if pauseLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled { return "power.low" }
+        let thermal=ProcessInfo.processInfo.thermalState
+        if thermal == .critical || (thermalGuard && thermal == .serious) { return "power.heat" }
+        return nil
+    }
+    func pause(forMinutes minutes:Double?) { pauseTriggers=true; pauseUntil=minutes.map{Date().addingTimeInterval(max(1,$0)*60)} }
+    func resumeTriggers() {pauseTriggers=false;pauseUntil=nil}
     func tick() {
         now=Date()
+        if let until=pauseUntil, now>=until { resumeTriggers() }
         if session?.expired(at:now)==true {end()}
         guard !sleeping else {return}
         if now.timeIntervalSince(lastRuleCheck)>=5 {
             lastRuleCheck=now
-            let (onAC, battery)=powerState()
-            let powerBlocked=(onAC==false && (stopOnBattery || (battery.map{Double($0)<=lowBattery} ?? false)))
-            if session != nil && powerBlocked {end(suppress:false);issue="battery.stop"}
+            let reason=guardReason()
+            let powerBlocked=reason != nil
+            if session != nil, let reason=reason {end(suppress:false);issue=reason}
             let matches=matching()
             suppressUntilClear.formIntersection(Set(matches.map(\.id)))
             let active=matches.filter{!suppressUntilClear.contains($0.id)}
             if pauseTriggers || powerBlocked || active.isEmpty {
                 if session?.origin == .trigger {end(suppress:false)}
-            } else if session == nil {start(minutes:0,origin:.trigger,display:active.contains{$0.keepDisplay})}
-            else if session?.origin == .trigger { let d=active.contains{$0.keepDisplay}; if d != session?.keepDisplay {setDisplay(d)} }
+            } else if let chosen=active.first {
+                if session == nil || (session?.origin == .trigger && activeTriggerID != chosen.id) {start(minutes:0,origin:.trigger,display:chosen.keepDisplay,triggerID:chosen.id)}
+                else if session?.origin == .trigger, chosen.keepDisplay != session?.keepDisplay {setDisplay(chosen.keepDisplay)}
+            }
         }
         if session != nil, aliveEnabled, !alivePath.isEmpty, !aliveInFlight, !disks.busy, now.timeIntervalSince(lastAlive)>=max(30,aliveInterval) {
             lastAlive=now; aliveInFlight=true
@@ -192,14 +233,17 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         panel.directoryURL=URL(fileURLWithPath:"/Applications");panel.allowedContentTypes=[.application]
         if panel.runModal() == .OK,let url=panel.url,let bundle=Bundle(url:url)?.bundleIdentifier,let index=triggers.firstIndex(where:{$0.id==id}) {triggers[index].value=bundle}
     }
-    private func registerHotKeys() {
-        guard loaded else {return};issue=keys.replace(hotkeys) ? "" : "hotkey.error"
+    func registerHotKeys() {
+        guard loaded else {return}
+        var enabled=hotkeys
+        if !disks.moduleEnabled { enabled.removeValue(forKey:ShortcutAction.unmount.rawValue);enabled.removeValue(forKey:ShortcutAction.mount.rawValue) }
+        issue=keys.replace(enabled) ? "" : "hotkey.error"
     }
     func perform(_ action:ShortcutAction) {
         switch action {
         case .toggle:toggle();case .start:start();case .end:end()
         case .display:if let v=session?.keepDisplay{setDisplay(!v)}
-        case .displayOff:turnDisplayOff();case .pause:pauseTriggers.toggle()
+        case .displayOff:turnDisplayOff();case .pause:if pauseTriggers {resumeTriggers()} else {pause(forMinutes:nil)}
         case .unmount:disks.unmountSelected();case .mount:disks.mountPending()
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import DiskArbitration
 import Foundation
 import IOKit
@@ -162,17 +163,26 @@ final class DiskService {
             })
     }
 }
-@MainActor final class DiskController: ObservableObject {
-    @Published private(set) var volumes: [Volume] = []
-    @Published private(set) var pending: Set<String> = []
-    @Published private(set) var unknown: Set<String> = []
-    @Published private(set) var busy = false
-    @Published private(set) var failed: [String] = []
-    @Published var automatic = false { didSet { save() } }
-    @Published var remount = true { didSet { save() } }
-    @Published var onDisplaySleep = false { didSet { save() } }
-    @Published var delay = 5.0 { didSet { save() } }
-    @Published var selected: Set<String> = [] { didSet { save() } }
+@MainActor public final class DiskController: ObservableObject {
+    @Published public private(set) var volumes: [Volume] = []
+    @Published public private(set) var pending: Set<String> = []
+    @Published public private(set) var unknown: Set<String> = []
+    @Published public private(set) var busy = false
+    @Published public private(set) var failed: [String] = []
+    @Published public private(set) var moduleEnabled = false
+    public var canDisable: Bool { !busy && pending.isEmpty && unknown.isEmpty }
+    public func enableModule(_ enabled: Bool) {
+        guard enabled || canDisable else { return }
+        moduleEnabled = enabled
+        if !enabled { automatic = false; wakeTask?.cancel() }
+        save()
+        if enabled { refresh() }
+    }
+    @Published public var automatic = false { didSet { save() } }
+    @Published public var remount = true { didSet { save() } }
+    @Published public var onDisplaySleep = false { didSet { save() } }
+    @Published public var delay = 5.0 { didSet { save() } }
+    @Published public var selected: Set<String> = [] { didSet { save() } }
     private let worker = DispatchQueue(label: "com.zel0th.WakeGlass.disks", qos: .userInitiated)
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
@@ -180,8 +190,9 @@ final class DiskService {
     // Registry IDs are valid for the attached media/current boot only.
     // Receipts never survive app restart; an interrupted cycle must be reconciled manually.
     private var receipts: [String: MediaIdentity] = [:]
-    init() {
+    public init() {
         let d = UserDefaults.standard
+        moduleEnabled = d.bool(forKey:"disk.module")
         automatic = d.bool(forKey:"disk.auto")
         remount = d.object(forKey:"disk.remount") as? Bool ?? true
         onDisplaySleep = d.bool(forKey:"disk.onDisplaySleep")
@@ -189,15 +200,16 @@ final class DiskService {
         selected = Set(d.stringArray(forKey:"disk.selected") ?? [])
         unknown = Set(d.stringArray(forKey:"disk.unknown") ?? []).union(d.stringArray(forKey:"disk.pending") ?? [])
         pending = []
+        if !unknown.isEmpty { moduleEnabled = true }
         save()
     }
     private func save() {
         let d = UserDefaults.standard
-        d.set(automatic,forKey:"disk.auto"); d.set(remount,forKey:"disk.remount")
+        d.set(moduleEnabled,forKey:"disk.module");d.set(automatic,forKey:"disk.auto"); d.set(remount,forKey:"disk.remount")
         d.set(onDisplaySleep,forKey:"disk.onDisplaySleep"); d.set(delay,forKey:"disk.delay")
         d.set(Array(selected),forKey:"disk.selected");d.set(Array(pending),forKey:"disk.pending");d.set(Array(unknown),forKey:"disk.unknown")
     }
-    func refresh() {
+    public func refresh() {
         guard !refreshRunning, !busy else { return }
         refreshRunning = true
         let service = service
@@ -206,9 +218,9 @@ final class DiskService {
             DispatchQueue.main.async { self?.volumes = result; self?.refreshRunning = false }
         }
     }
-    func unmountSelected(whenSleeping: Bool = false, finish: @escaping () -> Void = {}) {
+    public func unmountSelected(whenSleeping: Bool = false, finish: @escaping () -> Void = {}) {
         wakeTask?.cancel()
-        if (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
+        if !moduleEnabled || (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
         busy = true; failed = []
         let ids = selected.subtracting(unknown).subtracting(pending), service = service, deadline = Date().addingTimeInterval(18)
         // Journal every attempted UUID before dispatch, so a crash/forced sleep cannot falsely imply no change.
@@ -232,9 +244,9 @@ final class DiskService {
             }
         }
     }
-    func scheduleRemount() {
+    public func scheduleRemount() {
         wakeTask?.cancel()
-        guard remount else { return }
+        guard moduleEnabled, remount else { return }
         let ns = UInt64(min(60,max(1,delay))*1_000_000_000)
         wakeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: ns)
@@ -242,7 +254,8 @@ final class DiskService {
             self?.mountPending()
         }
     }
-    func mountPending() {
+    public func mountPending() {
+        guard moduleEnabled else { return }
         guard !busy else { scheduleRemount(); return }
         let ids = pending.intersection(selected).subtracting(unknown)
         guard !ids.isEmpty else { return }
@@ -265,5 +278,5 @@ final class DiskService {
             DispatchQueue.main.async { guard let self = self else { return };self.busy = false;self.refresh() }
         }
     }
-    func forgetPending(_ id: String) { pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id); save() }
+    public func forgetPending(_ id: String) { guard !busy else {return}; pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id); save() }
 }

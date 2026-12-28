@@ -8,8 +8,9 @@
 
 - Ручные сеансы на время или бессрочно, таймер, удержание дисплея; пользовательские условия по приложению, источнику питания, экрану, простою, времени и томам.
 - Системные IOKit assertions, настройка предельного заряда, локальные уведомления и история сеансов.
+- Полноэкранное изменяемое окно настроек, запуск сеанса при старте и пробуждении, ограничение при нагреве и режиме энергосбережения, приоритет триггеров по порядку, временная пауза.
 - Горячие клавиши через публичный API Carbon, запуск при входе через ServiceManagement, автоматическая светлая/тёмная тема.
-- Явно выбранные внешние локальные тома: безопасное размонтирование без force перед сном, опционально при выключении экрана; повторное подключение по UUID после пробуждения. USB/Thunderbolt и другие физические шины проверяются по данным системы. Неизвестные/виртуальные/системные тома исключаются.
+- Опциональный встроенный модуль управления дисками (отключён по умолчанию, отдельный SwiftPM target `WakeDisks`): явно выбранные внешние локальные тома: безопасное размонтирование без force перед сном, опционально при выключении экрана; повторное подключение по UUID после пробуждения. USB/Thunderbolt и другие физические шины проверяются по данным системы. Неизвестные/виртуальные/системные тома исключаются.
 - Опциональная периодическая активность только на чтение выбранного файла.
 - Русская и английская локализации.
 
@@ -21,6 +22,6 @@
 
 ## English
 
-WakeGlass is an independent open-source macOS menu bar utility combining timed and indefinite awake sessions, conditional triggers, keyboard shortcuts, optional drive activity, and safe unmount/remount of explicitly selected external local volumes. Native SwiftUI settings, English and Russian localization, system appearance, local statistics, no telemetry.
+WakeGlass is an independent open-source macOS menu bar utility combining timed and indefinite awake sessions, conditional triggers, keyboard shortcuts, optional drive activity, and safe unmount/remount of explicitly selected external local volumes. Resizable and full-screen native SwiftUI settings, English and Russian localization, system appearance, local statistics, no telemetry. Optional drive-management module is disabled by default (separate SwiftPM target).
 
 This is a **preview**, not a claim of full equivalence or physical sleep/eject verification. No forced unmount, root helper, internal or system disks, or bypass of macOS closed-lid and security policy. Busy volumes remain mounted. Test with disposable media first. Before disconnecting a cable, eject the whole physical disk using macOS; unmounting one sibling volume is insufficient. A timed-out or unverified operation is marked unknown and cannot retry automatically until the user checks it. Remount receipts bind to the same attached IOKit media and do not survive restart. Unsupported, ambiguous, or unknown disks fail closed. Network shares and Time Machine are not automated in this preview. Build and unit-test with SwiftPM; package using the included script on a macOS ARM64 host. CI builds with Xcode 27. Preview binary is ad hoc signed, not notarized. MIT.

@@ -5,6 +5,7 @@ let package = Package(name: "WakeGlass", platforms: [.macOS(.v14)], products: [
     .executable(name: "WakeGlass", targets: ["WakeGlass"])
 ], targets: [
     .target(name: "WakeCore"),
-    .executableTarget(name: "WakeGlass", dependencies: ["WakeCore"]),
+    .target(name: "WakeDisks", dependencies: ["WakeCore"]),
+    .executableTarget(name: "WakeGlass", dependencies: ["WakeCore", "WakeDisks"]),
     .testTarget(name: "WakeCoreTests", dependencies: ["WakeCore"])
 ])

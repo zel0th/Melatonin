@@ -1,7 +1,7 @@
 import Foundation
 
 public struct Session: Equatable, Codable {
-    public enum Origin: String, Codable { case manual, trigger }
+    public enum Origin: String, Codable, CaseIterable { case manual, trigger, launchWake, script, appOrDownload }
     public let started: Date
     public var end: Date?
     public var origin: Origin

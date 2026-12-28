@@ -67,3 +67,24 @@ extension CoreTests {
         XCTAssertEqual(calls,1)
     }
 }
+
+extension CoreTests {
+    func testAnalyticsClipsRangeAndCrossesDayBoundary() {
+        var calendar=Calendar(identifier:.gregorian);calendar.timeZone=TimeZone(secondsFromGMT:0)!
+        let start=Date(timeIntervalSince1970:0)
+        let s=Session(started:start.addingTimeInterval(-3600),end:nil,origin:.manual,keepDisplay:false)
+        let r=SessionRecord(s,at:start.addingTimeInterval(3600))
+        let second=Session(started:start.addingTimeInterval(23*3600),end:nil,origin:.trigger,keepDisplay:false)
+        let r2=SessionRecord(second,at:start.addingTimeInterval(25*3600))
+        let stats=Analytics(records:[r,r2],range:DateInterval(start:start,end:start.addingTimeInterval(48*3600)),calendar:calendar)
+        XCTAssertEqual(stats.total,10800);XCTAssertEqual(stats.count,2);XCTAssertEqual(stats.activeDays,2)
+        XCTAssertEqual(stats.days.map(\.seconds),[7200,3600])
+        XCTAssertEqual(stats.heat.flatMap{$0}.reduce(0,+),10800)
+        XCTAssertEqual(stats.origins.first{$0.origin == .trigger}?.seconds,7200)
+    }
+    func testNoDataAnalytics() {
+        let stats=Analytics(records:[],range:DateInterval(start:now,end:now.addingTimeInterval(60)))
+        XCTAssertEqual(stats.total,0);XCTAssertEqual(stats.average,0);XCTAssertEqual(stats.count,0)
+        XCTAssertTrue(stats.heat.flatMap{$0}.allSatisfy{$0==0})
+    }
+}
