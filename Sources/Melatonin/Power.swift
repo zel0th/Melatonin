@@ -2,6 +2,7 @@ import AppKit
 import IOKit
 import IOKit.pwr_mgt
 import IOKit.ps
+import MelatoninIOKit
 
 final class PowerAssertions {
     private var system: IOPMAssertionID = 0
@@ -50,9 +51,9 @@ final class SleepObserver {
             let selfRef = Unmanaged<SleepObserver>.fromOpaque(context).takeUnretainedValue()
             let token = Int(bitPattern: argument)
             switch message {
-            case UInt32(truncatingIfNeeded: kIOMessageCanSystemSleep):
+            case MelatoninCanSystemSleepMessage():
                 IOAllowPowerChange(selfRef.root, token)
-            case UInt32(truncatingIfNeeded: kIOMessageSystemWillSleep):
+            case MelatoninSystemWillSleepMessage():
                 let lock = NSLock()
                 var allowed = false
                 let acknowledge = {

@@ -6,6 +6,7 @@ let package = Package(name: "Melatonin", platforms: [.macOS(.v14)], products: [
 ], targets: [
     .target(name: "MelatoninCore"),
     .target(name: "MelatoninDisks", dependencies: ["MelatoninCore"]),
-    .executableTarget(name: "Melatonin", dependencies: ["MelatoninCore", "MelatoninDisks"]),
+    .target(name: "MelatoninIOKit", publicHeadersPath: "include"),
+    .executableTarget(name: "Melatonin", dependencies: ["MelatoninCore", "MelatoninDisks", "MelatoninIOKit"]),
     .testTarget(name: "MelatoninCoreTests", dependencies: ["MelatoninCore"])
 ])
