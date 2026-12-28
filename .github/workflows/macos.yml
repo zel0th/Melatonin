@@ -28,6 +28,8 @@ jobs:
           swift test
       - name: Build, ad hoc sign and check bundle
         run: bash scripts/package.sh
+      - name: Smoke launch the actual packaged app
+        run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: melatonin-preview-0.1.0

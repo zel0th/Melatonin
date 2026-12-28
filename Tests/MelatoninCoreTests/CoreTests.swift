@@ -88,3 +88,42 @@ extension CoreTests {
         XCTAssertTrue(stats.heat.flatMap{$0}.allSatisfy{$0==0})
     }
 }
+
+extension CoreTests {
+    func testCombinedDisplayAndSystemSleepInvalidatesStaleRemount() throws {
+        let gate = DiskWakeGate()
+        gate.setDisplayPolicy(true)
+        let old = try XCTUnwrap(gate.ticket())
+        var calls = 0
+        gate.displaySleep(true) // display-triggered unmount has begun
+        gate.systemSleep(true)  // system sleeps while it is in flight
+        gate.displaySleep(false) // possible out-of-order screen wake
+        XCTAssertNil(gate.ticket())
+        XCTAssertFalse(gate.dispatchIfCurrent(old) { calls += 1 })
+        gate.systemSleep(false)
+        let wake = try XCTUnwrap(gate.ticket())
+        gate.systemSleep(true) // new sleep interrupts delayed remount
+        XCTAssertFalse(gate.dispatchIfCurrent(wake) { calls += 1 })
+        gate.systemSleep(false)
+        let current = try XCTUnwrap(gate.ticket())
+        XCTAssertFalse(gate.dispatchIfCurrent(wake) { calls += 1 })
+        XCTAssertTrue(gate.dispatchIfCurrent(current) { calls += 1 })
+        XCTAssertEqual(calls, 1)
+        gate.displaySleep(true) // stop dispatching additional volumes
+        XCTAssertFalse(gate.dispatchIfCurrent(current) { calls += 1 })
+        XCTAssertEqual(calls, 1)
+    }
+    func testDisplayOnlyWakeIsIgnoredWhenPolicyIsOff() throws {
+        let gate = DiskWakeGate()
+        let ticket = try XCTUnwrap(gate.ticket())
+        gate.displaySleep(true)
+        XCTAssertEqual(gate.ticket(), ticket)
+        gate.systemSleep(true)
+        XCTAssertNil(gate.ticket())
+        gate.systemSleep(false)
+        let next = try XCTUnwrap(gate.ticket())
+        XCTAssertNotEqual(next, ticket)
+        gate.invalidate()
+        XCTAssertFalse(gate.dispatchIfCurrent(next) { XCTFail("stale dispatch") })
+    }
+}

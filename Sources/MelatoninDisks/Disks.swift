@@ -6,7 +6,8 @@ import IOKit
 import MelatoninCore
 
 /// Disk Arbitration default, per-volume operations only. Never force or eject the whole device.
-final class DiskService {
+// All requests run on the controller's serial worker; callback state is local and synchronized by a semaphore.
+final class DiskService: @unchecked Sendable {
     enum Failure: Error { case command, timedOut }
     private let callbacks = DispatchQueue(label: "com.zel0th.Melatonin.arbitration")
     private final class Completion {
@@ -139,11 +140,12 @@ final class DiskService {
             return v.safe ? v : nil
         }
     }
-    func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date) -> DiskChangeResult {
+    func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date, mountGate: DiskWakeGate? = nil, ticket: UInt64? = nil) -> DiskChangeResult {
         guard let session = DASessionCreate(kCFAllocatorDefault) else { return .skipped }
         DASessionSetDispatchQueue(session, callbacks)
         // The callback retains the session until it arrives, even if the bounded wait expires.
-        return DiskChangeGate.perform(uuid: uuid, operation: operation, expected: expected,
+        var neverDispatched = false
+        let result = DiskChangeGate.perform(uuid: uuid, operation: operation, expected: expected,
             snapshot: { self.snapshot(session, uuid:uuid, deadline:deadline) },
             apply: { target, change in
                 guard deadline.timeIntervalSinceNow > 1, let all = self.attached(session) else { return nil }
@@ -151,16 +153,25 @@ final class DiskService {
                 guard matches.count == 1, let item = matches.first, item.identity == target,
                       (self.path(item.da) != nil) == (change == .unmount) else { return nil }
                 let completion = Completion(session:session,disk:item.disk)
-                let ctx = Unmanaged.passRetained(completion).toOpaque()
                 if change == .unmount {
+                    let ctx = Unmanaged.passRetained(completion).toOpaque()
                     DADiskUnmount(item.disk,DADiskUnmountOptions(kDADiskUnmountOptionDefault),Self.completed,ctx)
                 } else {
-                    DADiskMount(item.disk,nil,DADiskMountOptions(kDADiskMountOptionDefault),Self.completed,ctx)
+                    guard let gate = mountGate, let ticket = ticket,
+                          gate.dispatchIfCurrent(ticket, {
+                        let ctx = Unmanaged.passRetained(completion).toOpaque()
+                        DADiskMount(item.disk,nil,DADiskMountOptions(kDADiskMountOptionDefault),Self.completed,ctx)
+                    }) else {
+                        // This path proves that no mount was submitted.
+                        neverDispatched = true
+                        return nil
+                    }
                 }
                 let remaining = max(0,deadline.timeIntervalSinceNow - 0.5)
                 guard completion.finished.wait(timeout: .now()+remaining) == .success else { return nil }
                 return completion.accepted
             })
+        return neverDispatched ? .skipped : result
     }
 }
 @MainActor public final class DiskController: ObservableObject {
@@ -174,18 +185,21 @@ final class DiskService {
     public func enableModule(_ enabled: Bool) {
         guard enabled || canDisable else { return }
         moduleEnabled = enabled
-        if !enabled { automatic = false; wakeTask?.cancel() }
+        if !enabled { automatic = false; cancelRemount() }
         save()
         if enabled { refresh() }
     }
     @Published public var automatic = false { didSet { save() } }
-    @Published public var remount = true { didSet { save() } }
-    @Published public var onDisplaySleep = false { didSet { save() } }
+    @Published public var remount = true { didSet { if !remount { cancelRemount() }; save() } }
+    @Published public var onDisplaySleep = false { didSet { wakeGate.setDisplayPolicy(onDisplaySleep); cancelRemount(); save() } }
     @Published public var delay = 5.0 { didSet { save() } }
     @Published public var selected: Set<String> = [] { didSet { save() } }
     private let worker = DispatchQueue(label: "com.zel0th.Melatonin.disks", qos: .userInitiated)
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
+    private let wakeGate = DiskWakeGate()
+    private var remountDeferred = false
+    private var sleepAcknowledgments: [() -> Void] = []
     private var refreshRunning = false
     // Registry IDs are valid for the attached media/current boot only.
     // Receipts never survive app restart; an interrupted cycle must be reconciled manually.
@@ -201,6 +215,7 @@ final class DiskService {
         unknown = Set(d.stringArray(forKey:"disk.unknown") ?? []).union(d.stringArray(forKey:"disk.pending") ?? [])
         pending = []
         if !unknown.isEmpty { moduleEnabled = true }
+        wakeGate.setDisplayPolicy(onDisplaySleep)
         save()
     }
     private func save() {
@@ -218,11 +233,46 @@ final class DiskService {
             DispatchQueue.main.async { self?.volumes = result; self?.refreshRunning = false }
         }
     }
+    private func cancelRemount() {
+        wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
+        wakeGate.invalidate()
+    }
+    public func systemWillSleep(finish: @escaping () -> Void) {
+        wakeGate.systemSleep(true)
+        cancelRemount()
+        // Join a current disk operation, rather than queue a second concurrent one.
+        // SleepObserver independently acknowledges by its firm deadline.
+        if busy { sleepAcknowledgments.append(finish); return }
+        unmountSelected(whenSleeping:true,finish:finish)
+    }
+    public func systemDidWake() {
+        wakeGate.systemSleep(false)
+        scheduleRemount()
+    }
+    public func displayDidSleep() {
+        wakeGate.displaySleep(true)
+        guard onDisplaySleep else { return }
+        cancelRemount()
+        unmountSelected(whenSleeping:true)
+    }
+    public func displayDidWake() {
+        wakeGate.displaySleep(false)
+        if onDisplaySleep { scheduleRemount() }
+    }
+    private func operationFinished() {
+        busy = false
+        let acknowledgments = sleepAcknowledgments; sleepAcknowledgments.removeAll()
+        acknowledgments.forEach { $0() }
+        refresh()
+        if remountDeferred { scheduleRemount() }
+    }
     public func unmountSelected(whenSleeping: Bool = false, finish: @escaping () -> Void = {}) {
-        wakeTask?.cancel()
+        cancelRemount()
         if !moduleEnabled || (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
+        let ids = selected.subtracting(unknown).subtracting(pending)
+        guard !ids.isEmpty else { finish(); return }
         busy = true; failed = []
-        let ids = selected.subtracting(unknown).subtracting(pending), service = service, deadline = Date().addingTimeInterval(18)
+        let service = service, deadline = Date().addingTimeInterval(18)
         // Journal every attempted UUID before dispatch, so a crash/forced sleep cannot falsely imply no change.
         unknown.formUnion(ids);save()
         worker.async { [weak self] in
@@ -240,31 +290,38 @@ final class DiskService {
             }
             DispatchQueue.main.async {
                 guard let self = self else { finish(); return }
-                self.busy = false; self.refresh(); finish()
+                self.operationFinished(); finish()
             }
         }
     }
     public func scheduleRemount() {
-        wakeTask?.cancel()
-        guard moduleEnabled, remount else { return }
+        wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
+        guard moduleEnabled, remount, let ticket = wakeGate.ticket() else { return }
+        if busy { remountDeferred = true; return }
+        guard !pending.intersection(selected).subtracting(unknown).isEmpty else { return }
         let ns = UInt64(min(60,max(1,delay))*1_000_000_000)
         wakeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: ns)
-            guard !Task.isCancelled else { return }
-            self?.mountPending()
+            guard !Task.isCancelled, let self = self, self.remount, self.wakeGate.ticket() == ticket else { return }
+            if self.busy { self.remountDeferred = true; return }
+            self.mountPending()
         }
     }
     public func mountPending() {
-        guard moduleEnabled else { return }
-        guard !busy else { scheduleRemount(); return }
+        guard moduleEnabled, !busy, let ticket = wakeGate.ticket() else { return }
         let ids = pending.intersection(selected).subtracting(unknown)
         guard !ids.isEmpty else { return }
+        wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
         busy = true; failed = []
-        let service = service, receipts = receipts
+        let service = service, receipts = receipts, gate = wakeGate
         unknown.formUnion(ids);save()
         worker.async { [weak self] in
             for id in ids.sorted() {
-                let result = receipts[id].map { service.change(id,operation:.mount,expected:$0,deadline:Date().addingTimeInterval(18)) } ?? .skipped
+                let result: DiskChangeResult
+                if gate.ticket() != ticket { result = .skipped }
+                else {
+                    result = receipts[id].map { service.change(id,operation:.mount,expected:$0,deadline:Date().addingTimeInterval(18),mountGate:gate,ticket:ticket) } ?? .skipped
+                }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch result {
@@ -275,7 +332,7 @@ final class DiskService {
                     self.save()
                 }
             }
-            DispatchQueue.main.async { guard let self = self else { return };self.busy = false;self.refresh() }
+            DispatchQueue.main.async { self?.operationFinished() }
         }
     }
     public func forgetPending(_ id: String) { guard !busy else {return}; pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id); save() }

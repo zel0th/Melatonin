@@ -198,7 +198,7 @@ struct SettingsScreen:View {
                 .navigationTitle(L("section."+(section ?? .general).rawValue))
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }.onAppear {disks.refresh()}
-            .onChange(of:disks.moduleEnabled){ enabled in model.registerHotKeys(); if !enabled && section == .disks {section = .extensions} }
+            .onChange(of:disks.moduleEnabled){ _, enabled in model.registerHotKeys(); if !enabled && section == .disks {section = .extensions} }
     }
     @ViewBuilder func content(_ s:SectionID)->some View {
         switch s {

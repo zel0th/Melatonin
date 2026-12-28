@@ -81,7 +81,7 @@ public struct SessionRecord: Codable, Identifiable {
 }
 
 // MARK: - Production-facing storage change gate
-public struct MediaIdentity: Codable, Equatable, Hashable {
+public struct MediaIdentity: Codable, Equatable, Hashable, Sendable {
     public let uuid: String
     public let bsd: String
     public let registryID: UInt64
@@ -118,5 +118,44 @@ public enum DiskChangeGate {
         guard let after = unique(snapshot(), uuid: uuid), after.identity == before.identity,
               (after.volume.mountPath != nil) == (operation == .mount) else { return .unknown }
         return .verified(before.identity)
+    }
+}
+
+// A ticket is valid only for the current awake phase. The lock protects the tiny
+// native dispatch, not completion of disk arbitration, which may take seconds.
+public final class DiskWakeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation: UInt64 = 0
+    private var systemAsleep = false
+    private var displayAsleep = false
+    private var requireDisplayAwake = false
+    public init() {}
+    public func setDisplayPolicy(_ enabled: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if requireDisplayAwake != enabled { requireDisplayAwake = enabled; generation &+= 1 }
+    }
+    public func systemSleep(_ sleeping: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if systemAsleep != sleeping { systemAsleep = sleeping; generation &+= 1 }
+    }
+    public func displaySleep(_ sleeping: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if displayAsleep != sleeping {
+            displayAsleep = sleeping
+            if requireDisplayAwake { generation &+= 1 }
+        }
+    }
+    public func invalidate() {
+        lock.lock(); defer { lock.unlock() }; generation &+= 1
+    }
+    private var awake: Bool { !systemAsleep && (!requireDisplayAwake || !displayAsleep) }
+    public func ticket() -> UInt64? {
+        lock.lock(); defer { lock.unlock() }; return awake ? generation : nil
+    }
+    @discardableResult public func dispatchIfCurrent(_ ticket: UInt64, _ dispatch: () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard awake, ticket == generation else { return false }
+        dispatch()
+        return true
     }
 }

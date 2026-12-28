@@ -83,23 +83,23 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
                 guard let self = self else { finish(); return }
                 self.sleeping = true
                 if self.endOnSleep && self.session?.origin != .trigger { self.end(suppress: false) }
-                self.disks.unmountSelected(whenSleeping:true,finish:finish)
+                self.disks.systemWillSleep(finish:finish)
             }
         }
         let nc = NSWorkspace.shared.notificationCenter
         observers.append(nc.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self else { return }
-                self.sleeping = false; self.disks.scheduleRemount()
+                self.sleeping = false; self.disks.systemDidWake()
                 if self.startOnWake && self.session == nil { self.start(origin: .launchWake) }
                 self.tick()
             }
         })
         observers.append(nc.addObserver(forName:NSWorkspace.screensDidSleepNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in if self?.disks.onDisplaySleep == true { self?.disks.unmountSelected(whenSleeping:true) } }
+            Task { @MainActor in self?.disks.displayDidSleep() }
         })
         observers.append(nc.addObserver(forName:NSWorkspace.screensDidWakeNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in if self?.disks.onDisplaySleep == true { self?.disks.scheduleRemount() } }
+            Task { @MainActor in self?.disks.displayDidWake() }
         })
         observers.append(nc.addObserver(forName:NSWorkspace.sessionDidResignActiveNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in if self?.endOnUserSwitch == true, self?.session?.origin != .trigger { self?.end(suppress:false) } }
