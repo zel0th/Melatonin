@@ -3,12 +3,12 @@ import Combine
 import DiskArbitration
 import Foundation
 import IOKit
-import WakeCore
+import MelatoninCore
 
 /// Disk Arbitration default, per-volume operations only. Never force or eject the whole device.
 final class DiskService {
     enum Failure: Error { case command, timedOut }
-    private let callbacks = DispatchQueue(label: "com.zel0th.WakeGlass.arbitration")
+    private let callbacks = DispatchQueue(label: "com.zel0th.Melatonin.arbitration")
     private final class Completion {
         let session: DASession
         let disk: DADisk
@@ -27,7 +27,7 @@ final class DiskService {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
         p.arguments = ["info", "-plist", key]
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("WakeGlass-" + UUID().uuidString)
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("Melatonin-" + UUID().uuidString)
         guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return nil }
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let file = try? FileHandle(forWritingTo: temporary) else { return nil }
@@ -183,7 +183,7 @@ final class DiskService {
     @Published public var onDisplaySleep = false { didSet { save() } }
     @Published public var delay = 5.0 { didSet { save() } }
     @Published public var selected: Set<String> = [] { didSet { save() } }
-    private let worker = DispatchQueue(label: "com.zel0th.WakeGlass.disks", qos: .userInitiated)
+    private let worker = DispatchQueue(label: "com.zel0th.Melatonin.disks", qos: .userInitiated)
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
     private var refreshRunning = false

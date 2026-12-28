@@ -13,7 +13,7 @@ final class GlobalHotKeys {
             var id = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard status == noErr, id.signature == 0x57474c53, id.id > 0, Int(id.id) <= ShortcutAction.allCases.count else { return OSStatus(eventNotHandledErr) }
+            guard status == noErr, id.signature == 0x4D4C544E, id.id > 0, Int(id.id) <= ShortcutAction.allCases.count else { return OSStatus(eventNotHandledErr) }
             Unmanaged<GlobalHotKeys>.fromOpaque(user).takeUnretainedValue().onAction?(ShortcutAction.allCases[Int(id.id)-1])
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -24,7 +24,7 @@ final class GlobalHotKeys {
         for (index, action) in ShortcutAction.allCases.enumerated() {
             guard let key=values[action.rawValue] else {continue}
             var ref:EventHotKeyRef?
-            let status=RegisterEventHotKey(key.keyCode,key.modifiers,EventHotKeyID(signature:0x57474c53,id:UInt32(index+1)),GetApplicationEventTarget(),0,&ref)
+            let status=RegisterEventHotKey(key.keyCode,key.modifiers,EventHotKeyID(signature:0x4D4C544E,id:UInt32(index+1)),GetApplicationEventTarget(),0,&ref)
             if status==noErr,let r=ref {references.append(r)} else {all=false}
         }
         return all

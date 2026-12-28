@@ -1,11 +1,11 @@
 // swift-tools-version: 5.9
 import PackageDescription
-let package = Package(name: "WakeGlass", platforms: [.macOS(.v14)], products: [
-    .library(name: "WakeCore", targets: ["WakeCore"]),
-    .executable(name: "WakeGlass", targets: ["WakeGlass"])
+let package = Package(name: "Melatonin", platforms: [.macOS(.v14)], products: [
+    .library(name: "MelatoninCore", targets: ["MelatoninCore"]),
+    .executable(name: "Melatonin", targets: ["Melatonin"])
 ], targets: [
-    .target(name: "WakeCore"),
-    .target(name: "WakeDisks", dependencies: ["WakeCore"]),
-    .executableTarget(name: "WakeGlass", dependencies: ["WakeCore", "WakeDisks"]),
-    .testTarget(name: "WakeCoreTests", dependencies: ["WakeCore"])
+    .target(name: "MelatoninCore"),
+    .target(name: "MelatoninDisks", dependencies: ["MelatoninCore"]),
+    .executableTarget(name: "Melatonin", dependencies: ["MelatoninCore", "MelatoninDisks"]),
+    .testTarget(name: "MelatoninCoreTests", dependencies: ["MelatoninCore"])
 ])

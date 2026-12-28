@@ -41,7 +41,7 @@
 "sleep.end" = "End manual session on sleep";
 "settings.power" = "Open battery settings";
 "duration" = "Default duration";
-"sleep.limit" = "macOS may still require sleep due to a closed lid, a critically low battery or temperature. WakeGlass never overrides safety controls.";
+"sleep.limit" = "macOS may still require sleep due to a closed lid, a critically low battery or temperature. Melatonin never overrides safety controls.";
 "until" = "Until";
 "start.until" = "Start until selected time";
 "battery.stop" = "End on battery power";
@@ -82,7 +82,7 @@
 "alive.interval" = "Interval: %d seconds";
 "alive.help" = "Optional read-only disk activity. No files are created or changed. This does not guarantee that the drive firmware will stay awake.";
 "alive.error" = "Unable to read the selected file.";
-"system.help" = "Use macOS power settings for closed-display mode, screen saver and automatic locking. WakeGlass does not disable password protection or modify system security settings.";
+"system.help" = "Use macOS power settings for closed-display mode, screen saver and automatic locking. Melatonin does not disable password protection or modify system security settings.";
 "hotkey.record" = "Record shortcut";
 "hotkey.press" = "Press keys…";
 "hotkey.help" = "Click a field, then press a combination with Command, Control or Option. Esc cancels; Delete clears. Existing system shortcuts can conflict.";
@@ -96,9 +96,9 @@
 "shortcut.mount" = "Remount volumes";
 "show.time" = "Show remaining time in menu bar";
 "menu.icon" = "Inactive menu bar icon";
-"appearance.help" = "WakeGlass follows the system light and dark appearance, font and menu styling.";
+"appearance.help" = "Melatonin follows the system light and dark appearance, font and menu styling.";
 "notification.session" = "Notify when session starts or ends";
-"extensions.help" = "WakeGlass uses public macOS APIs. No privileged helper or extensions are installed. GitHub hosts the source and releases.";
+"extensions.help" = "Melatonin uses public macOS APIs. No privileged helper or extensions are installed. GitHub hosts the source and releases.";
 "source" = "Source on GitHub";
 "statistics.sessions" = "Recorded sessions";
 "statistics.total" = "Total active time";

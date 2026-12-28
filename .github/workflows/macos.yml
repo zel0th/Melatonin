@@ -1,4 +1,4 @@
-name: WakeGlass native macOS build
+name: Melatonin native macOS build
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: wakeglass-macos
+  group: wakeglass-macos # stable concurrency group during repository rename
   cancel-in-progress: false
 jobs:
   verify:
@@ -30,9 +30,9 @@ jobs:
         run: bash scripts/package.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: wakeglass-preview-0.1.0
+          name: melatonin-preview-0.1.0
           path: |
-            dist/WakeGlass-0.1.0-macOS-arm64.zip
+            dist/Melatonin-0.1.0-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

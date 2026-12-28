@@ -1,5 +1,5 @@
 import XCTest
-@testable import WakeCore
+@testable import MelatoninCore
 final class CoreTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1000)
     let id = "550e8400-e29b-41d4-a716-446655440000"

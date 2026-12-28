@@ -9,7 +9,7 @@ def load(file):
 en,ru=(load(Path(f'Resources/{x}.lproj/Localizable.strings')) for x in ('en','ru'))
 assert set(en)==set(ru)
 for k in en: assert re.findall(r'%[@d]',en[k])==re.findall(r'%[@d]',ru[k]),k
-for f in Path('Sources/WakeGlass').glob('*.swift'):
+for f in Path('Sources/Melatonin').glob('*.swift'):
     for k in re.findall(r'(?:L|T|fmt|notify)\("([a-z][a-z.]+)"',f.read_text()):
         assert k in en or k in ['section.','rule.','shortcut.','icon.','origin.','stats.bin.'],(f,k)
 print(f'{len(en)} matching English and Russian keys')

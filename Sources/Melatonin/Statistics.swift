@@ -1,6 +1,6 @@
 import SwiftUI
 import Charts
-import WakeCore
+import MelatoninCore
 
 struct StatisticsView: View {
     @ObservedObject var model: Model

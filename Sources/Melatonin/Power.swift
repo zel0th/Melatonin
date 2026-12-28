@@ -9,12 +9,12 @@ final class PowerAssertions {
     func start(display keep: Bool) -> Bool {
         if system == 0 {
             let code = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), "WakeGlass active session" as CFString, &system)
+                IOPMAssertionLevel(kIOPMAssertionLevelOn), "Melatonin active session" as CFString, &system)
             if code != kIOReturnSuccess { system = 0; return false }
         }
         if keep && display == 0 {
             let code = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), "WakeGlass display" as CFString, &display)
+                IOPMAssertionLevel(kIOPMAssertionLevelOn), "Melatonin display" as CFString, &display)
             if code != kIOReturnSuccess { display = 0; stop(); return false }
         } else if !keep && display != 0 { IOPMAssertionRelease(display); display = 0 }
         return true

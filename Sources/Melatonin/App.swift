@@ -1,13 +1,13 @@
 import SwiftUI
 import AppKit
-import WakeCore
-import WakeDisks
+import MelatoninCore
+import MelatoninDisks
 
 func L(_ key:String)->String { Bundle.main.localizedString(forKey:key,value:key,table:nil) }
 func T(_ key:String)->Text { Text(verbatim:L(key)) }
 func fmt(_ key:String,_ args:CVarArg...)->String { String(format:L(key),arguments:args) }
 
-@main @MainActor struct WakeGlassApp:App {
+@main @MainActor struct MelatoninApp:App {
     @StateObject private var model=Model()
     var body:some Scene {
         MenuBarExtra {
@@ -32,7 +32,7 @@ struct SettingsWindowBridge:NSViewRepresentable {
     func makeNSView(context:Context)->NSView { ConfiguringView() }
     func updateNSView(_ nsView:NSView,context:Context) {}
     final class ConfiguringView:NSView {
-        override func viewDidMoveToWindow(){super.viewDidMoveToWindow();guard let w=window else{return};w.styleMask.insert(.resizable);w.collectionBehavior.remove(.fullScreenAuxiliary);w.collectionBehavior.insert(.fullScreenPrimary);w.setFrameAutosaveName("WakeGlass.Settings")}
+        override func viewDidMoveToWindow(){super.viewDidMoveToWindow();guard let w=window else{return};w.styleMask.insert(.resizable);w.collectionBehavior.remove(.fullScreenAuxiliary);w.collectionBehavior.insert(.fullScreenPrimary);w.setFrameAutosaveName("Melatonin.Settings")}
     }
 }
 func compactTime(_ seconds:TimeInterval)->String { let n=max(0,Int(seconds.rounded(.up))); if n>0 && n<60 {return "<0:01"};return String(format:"%02d:%02d",n/3600,(n%3600)/60) }
@@ -249,15 +249,15 @@ struct SettingsScreen:View {
                 if disks.moduleEnabled {Button(L("disk.module.settings")){section = .disks}}
                 if disks.moduleEnabled && !disks.canDisable {T("disk.module.locked").foregroundStyle(.orange).font(.caption)}
             } header:{T("disk.module")}
-            Button(L("source")){if let u=URL(string:"https://github.com/zel0th/WakeGlass"){NSWorkspace.shared.open(u)}}
+            Button(L("source")){if let u=URL(string:"https://github.com/zel0th/Melatonin"){NSWorkspace.shared.open(u)}}
         case .statistics:
             StatisticsView(model:model)
             Button(L("statistics.clear"),role:.destructive){confirmDelete=true}
             .confirmationDialog(L("statistics.clear"),isPresented:$confirmDelete,titleVisibility:.visible){Button(L("delete"),role:.destructive){model.history=[]}}
         case .about:
-            HStack{Image(systemName:"moon.zzz.fill").font(.system(size:44));VStack(alignment:.leading){Text("WakeGlass").font(.title);Text("0.1.0 · MIT").foregroundStyle(.secondary)}}
+            HStack{Image(systemName:"moon.zzz.fill").font(.system(size:44));VStack(alignment:.leading){Text("Melatonin").font(.title);Text("0.1.0 · MIT").foregroundStyle(.secondary)}}
             T("about.text")
-            Link(L("source"),destination:URL(string:"https://github.com/zel0th/WakeGlass")!)
+            Link(L("source"),destination:URL(string:"https://github.com/zel0th/Melatonin")!)
         }
     }
 }

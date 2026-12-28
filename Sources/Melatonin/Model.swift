@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
-import WakeCore
-import WakeDisks
+import MelatoninCore
+import MelatoninDisks
 import ServiceManagement
 import UserNotifications
 import IOKit
@@ -136,7 +136,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     }
     private func notify(_ key:String) {
         guard allowNotifications else { return }
-        let content = UNMutableNotificationContent(); content.title="WakeGlass"; content.body=L(key)
+        let content = UNMutableNotificationContent(); content.title="Melatonin"; content.body=L(key)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
     }
     func start(minutes:Double?=nil, origin:Session.Origin = .manual, display:Bool?=nil, triggerID:UUID?=nil) {
@@ -169,7 +169,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private func matching() -> [Trigger] {
         let ws=NSWorkspace.shared
         let power=powerState()
-        let e=WakeCore.Environment(apps:Set(ws.runningApplications.compactMap(\.bundleIdentifier)),frontmost:ws.frontmostApplication?.bundleIdentifier,
+        let e=MelatoninCore.Environment(apps:Set(ws.runningApplications.compactMap(\.bundleIdentifier)),frontmost:ws.frontmostApplication?.bundleIdentifier,
             onAC:power.0,displayCount:NSScreen.screens.count,volumes:Set(disks.volumes.map(\.id)),
             idleSeconds:CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.init(rawValue:UInt32.max) ?? .null),
             hour:Calendar.current.component(.hour,from:Date()))
