@@ -7,6 +7,7 @@ func L(_ key:String)->String { Bundle.main.localizedString(forKey:key,value:key,
 func T(_ key:String)->Text { Text(verbatim:L(key)) }
 func fmt(_ key:String,_ args:CVarArg...)->String { String(format:L(key),arguments:args) }
 
+#if !MELATONIN_SCREENSHOTS
 @main @MainActor struct MelatoninApp:App {
     @StateObject private var model=Model()
     var body:some Scene {
@@ -28,6 +29,7 @@ func fmt(_ key:String,_ args:CVarArg...)->String { String(format:L(key),argument
          .windowResizability(.automatic)
     }
 }
+#endif
 struct SettingsWindowBridge:NSViewRepresentable {
     func makeNSView(context:Context)->NSView { ConfiguringView() }
     func updateNSView(_ nsView:NSView,context:Context) {}
@@ -179,7 +181,8 @@ enum SectionID:String,CaseIterable,Identifiable {
 struct SettingsScreen:View {
     @ObservedObject var model:Model
     @EnvironmentObject var disks:DiskController
-    @State private var section:SectionID? = .general
+    @State private var section:SectionID?
+    init(model:Model, initialSection:SectionID = .general) { self.model=model; _section=State(initialValue:initialSection) }
     @State private var search=""
     @State private var confirmDelete=false
     @State private var confirmUnmount=false

@@ -194,6 +194,7 @@ final class DiskService: @unchecked Sendable {
     @Published public var onDisplaySleep = false { didSet { wakeGate.setDisplayPolicy(onDisplaySleep); cancelRemount(); save() } }
     @Published public var delay = 5.0 { didSet { save() } }
     @Published public var selected: Set<String> = [] { didSet { save() } }
+    private let screenshotFixture:Bool
     private let worker = DispatchQueue(label: "com.zel0th.Melatonin.disks", qos: .userInitiated)
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
@@ -204,7 +205,9 @@ final class DiskService: @unchecked Sendable {
     // Registry IDs are valid for the attached media/current boot only.
     // Receipts never survive app restart; an interrupted cycle must be reconciled manually.
     private var receipts: [String: MediaIdentity] = [:]
-    public init() {
+    public init(screenshotFixture:Bool = false) {
+        self.screenshotFixture=screenshotFixture
+        if screenshotFixture { return }
         let d = UserDefaults.standard
         moduleEnabled = d.bool(forKey:"disk.module")
         automatic = d.bool(forKey:"disk.auto")
@@ -219,13 +222,14 @@ final class DiskService: @unchecked Sendable {
         save()
     }
     private func save() {
+        guard !screenshotFixture else { return }
         let d = UserDefaults.standard
         d.set(moduleEnabled,forKey:"disk.module");d.set(automatic,forKey:"disk.auto"); d.set(remount,forKey:"disk.remount")
         d.set(onDisplaySleep,forKey:"disk.onDisplaySleep"); d.set(delay,forKey:"disk.delay")
         d.set(Array(selected),forKey:"disk.selected");d.set(Array(pending),forKey:"disk.pending");d.set(Array(unknown),forKey:"disk.unknown")
     }
     public func refresh() {
-        guard !refreshRunning, !busy else { return }
+        guard !screenshotFixture, !refreshRunning, !busy else { return }
         refreshRunning = true
         let service = service
         worker.async { [weak self] in
@@ -268,7 +272,7 @@ final class DiskService: @unchecked Sendable {
     }
     public func unmountSelected(whenSleeping: Bool = false, finish: @escaping () -> Void = {}) {
         cancelRemount()
-        if !moduleEnabled || (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
+        if screenshotFixture || !moduleEnabled || (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
         let ids = selected.subtracting(unknown).subtracting(pending)
         guard !ids.isEmpty else { finish(); return }
         busy = true; failed = []
@@ -308,7 +312,7 @@ final class DiskService: @unchecked Sendable {
         }
     }
     public func mountPending() {
-        guard moduleEnabled, !busy, let ticket = wakeGate.ticket() else { return }
+        guard !screenshotFixture, moduleEnabled, !busy, let ticket = wakeGate.ticket() else { return }
         let ids = pending.intersection(selected).subtracting(unknown)
         guard !ids.isEmpty else { return }
         wakeTask?.cancel(); wakeTask = nil; remountDeferred = false

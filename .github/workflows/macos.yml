@@ -2,6 +2,9 @@ name: Melatonin native macOS build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,5 +39,13 @@ jobs:
           path: |
             dist/Melatonin-0.1.0-macOS-arm64.zip
             dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Capture real native README views
+        run: bash scripts/screenshots.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: melatonin-readme-screenshots
+          path: dist/readme-screenshots
           if-no-files-found: error
           retention-days: 7

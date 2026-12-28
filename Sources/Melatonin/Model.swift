@@ -44,10 +44,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     @Published var triggers: [Trigger] = [] { didSet { persist() } }
     @Published var history: [SessionRecord] = [] { didSet { persist() } }
     @Published var hotkeys: [String:HotKey] = [:] { didSet { persist(); registerHotKeys() } }
-    let disks = DiskController()
+    let disks:DiskController
     private let assertions = PowerAssertions()
-    private let observer = SleepObserver()
-    private let keys = GlobalHotKeys()
+    private lazy var observer = SleepObserver()
+    private lazy var keys = GlobalHotKeys()
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var lastRuleCheck = Date.distantPast
@@ -56,7 +56,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private var aliveInFlight = false
     private var sleeping = false
     private var loaded = false
-    init() {
+    init(screenshotFixture:Bool = false) {
+        disks=DiskController(screenshotFixture:screenshotFixture)
+        // Documentation rendering uses in-memory examples only, no global hooks or power assertions.
+        if screenshotFixture { return }
         let d = UserDefaults.standard
         duration = d.double(forKey:"duration"); keepDisplay = d.bool(forKey:"display")
         lowBattery = d.object(forKey:"lowBattery") as? Double ?? 15
