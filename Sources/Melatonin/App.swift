@@ -44,7 +44,7 @@ func time(_ seconds:TimeInterval)->String {
 struct Panel:View {
     @ObservedObject var model:Model
     @EnvironmentObject var disks:DiskController
-    @Environment(\.openWindow) private var openWindow
+    @SwiftUI.Environment(\.openWindow) private var openWindow
     @State private var length=30.0
     @State private var until=Date().addingTimeInterval(3600)
     @State private var showTimer=true
