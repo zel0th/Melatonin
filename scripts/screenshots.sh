@@ -11,7 +11,8 @@ codesign --force --sign - "$APP"
 for LANG_CODE in en ru; do
   OUT="$PWD/dist/readme-screenshots/$LANG_CODE"
   mkdir -p "$OUT"
-  MELATONIN_SCREENSHOT_DIR="$OUT" "$APP/Contents/MacOS/Melatonin" -AppleLanguages "($LANG_CODE)"
+  if [[ "$LANG_CODE" == ru ]]; then LOCALE=ru_RU; else LOCALE=en_US; fi
+  MELATONIN_SCREENSHOT_DIR="$OUT" "$APP/Contents/MacOS/Melatonin" -AppleLanguages "($LANG_CODE)" -AppleLocale "$LOCALE"
   for N in menu settings extensions statistics; do test -s "$OUT/$N.png"; done
 done
 (cd dist/readme-screenshots && shasum -a 256 en/*.png ru/*.png > SHA256SUMS)

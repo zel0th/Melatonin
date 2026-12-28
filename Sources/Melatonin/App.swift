@@ -89,7 +89,7 @@ struct Panel:View {
                 DisclosureGroup(isExpanded:$showTimer) {
                     VStack(alignment:.leading,spacing:8) {
                         HStack {
-                            Slider(value:$length,in:5...720,step:5).accessibilityLabel(L("menu.custom.duration"))
+                            Slider(value:Binding(get:{length},set:{length=($0/5).rounded()*5}),in:5...720).accessibilityLabel(L("menu.custom.duration"))
                             Text("\(Int(length)) "+L("min")).monospacedDigit().font(.caption)
                         }
                         HStack(spacing:5) {
@@ -192,7 +192,9 @@ struct SettingsScreen:View {
         NavigationSplitView {
             List(selection:$section) {
                 ForEach(visible){s in Label(L("section."+s.rawValue),systemImage:s.icon).tag(s)}
-            }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:185,ideal:215,max:255)
+            }.listStyle(.sidebar)
+                .frame(minWidth:225,idealWidth:245,maxWidth:320)
+                .navigationSplitViewColumnWidth(min:225,ideal:245,max:320)
                 .searchable(text:$search,placement:.sidebar,prompt:L("search"))
         } detail: {
             Form {

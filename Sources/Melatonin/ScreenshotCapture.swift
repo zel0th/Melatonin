@@ -54,7 +54,9 @@ import Darwin
                        backing:.buffered,defer:false)
         w.isReleasedWhenClosed=false
         w.title=title
-        let host=NSHostingView(rootView:root)
+        // The app's status window normally supplies its own system material. A
+        // standalone hosting view must include a native opaque background.
+        let host=NSHostingView(rootView:root.background(Color(nsColor:NSColor.windowBackgroundColor)))
         w.contentView=host
         w.appearance=NSAppearance(named:.aqua)
         window=w
