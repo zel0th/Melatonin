@@ -46,64 +46,127 @@ struct Panel:View {
     @EnvironmentObject var disks:DiskController
     @Environment(\.openWindow) private var openWindow
     @State private var length=30.0
+    @State private var until=Date().addingTimeInterval(3600)
+    @State private var showTimer=true
+    @State private var showOptions=true
+    @State private var showCustom=false
+    @State private var showDisks=false
+    @State private var confirmUnmount=false
+
+    private func row(_ title:String, action:@escaping ()->Void)->some View {
+        Button(action:action) {
+            HStack {T(title);Spacer()}.padding(.vertical,4).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private func presets(_ title:String,_ values:[Int],factor:Int,unit:String)->some View {
+        Menu {
+            ForEach(values,id:\.self) {n in
+                Button("\(n) "+L(unit)) {model.start(minutes:Double(n*factor))}
+            }
+        } label: {
+            HStack {T(title);Spacer()}
+        }.menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func recordTime(_ date:Date)->String {
+        date.formatted(date:.omitted,time:.shortened)
+    }
     var body:some View {
-        VStack(alignment:.leading,spacing:13) {
-            HStack {
-                Image(systemName:model.session == nil ? "moon.zzz" : "sun.max.fill")
-                    .foregroundStyle(model.session == nil ? Color.secondary : Color.orange)
-                    .font(.title2)
-                VStack(alignment:.leading,spacing:3) {
-                    T(model.session == nil ? "idle":"active").font(.headline)
-                    if let s=model.session { T("origin."+s.origin.rawValue).font(.caption).foregroundStyle(.secondary) }
-                }
+        VStack(alignment:.leading,spacing:9) {
+            HStack(spacing:7) {
+                T(model.session == nil ? "idle":"active").font(.headline)
+                Button{model.toggle()}label:{
+                    Image(systemName:model.session == nil ? "play.circle.fill":"stop.circle.fill").font(.title3)
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(L(model.session == nil ? "start":"end"))
+                    .accessibilityIdentifier("menu.session.toggle")
                 Spacer()
-                Button(L(model.session == nil ? "start":"end")){ model.toggle() }.buttonStyle(.borderedProminent)
+                if let s=model.session { T("origin."+s.origin.rawValue).font(.caption).foregroundStyle(.secondary) }
+                else { T("origin.manual").font(.caption).foregroundStyle(.secondary) }
             }
             if let s=model.session {
-                VStack(alignment:.leading,spacing:9) {
-                    HStack {T("remaining").foregroundStyle(.secondary);Spacer();Text(s.remaining(at:model.now).map(time) ?? L("indefinite")).font(.system(.title3,design:.monospaced)).monospacedDigit()}
-                    HStack {
-                        Button(L("min.minus")){model.addTime(-15)}.disabled(s.end==nil)
-                        Button(L("min.plus")){model.addTime(15)}.disabled(s.end==nil)
-                        Button(L("indefinite")){model.setTimer(0)}
-                    }.controlSize(.small)
-                    Toggle(L("keep.display"),isOn:Binding(get:{model.session?.keepDisplay ?? false},set:{model.setDisplay($0)}))
-                }
-            }
-            Divider()
-            T("new.session").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button(L("indefinite")){model.start(minutes:0)}
-                Menu(L("minutes")){ForEach([5,15,30,45],id:\.self){m in Button("\(m) "+L("min")){model.start(minutes:Double(m))}}}
-                Menu(L("hours")){ForEach([1,2,3,4,8,12],id:\.self){h in Button("\(h) "+L("hr")){model.start(minutes:Double(h*60))}}}
-            }
-            HStack {
-                Slider(value:$length,in:5...360,step:5)
-                    .accessibilityLabel(L("duration"))
-                Text("\(Int(length)) "+L("min")).monospacedDigit().frame(minWidth:54)
-                Button(L("set.timer")){model.setTimer(length)}
-            }
-            if disks.moduleEnabled {
-            Divider()
-            HStack {Label(L("disks"),systemImage:"externaldrive");Spacer();Text("\(disks.volumes.count)").foregroundStyle(.secondary).monospacedDigit()}
-            HStack {
-                Button(L("disk.unmount")){disks.unmountSelected()}.disabled(disks.busy || disks.selected.isEmpty)
-                Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
-            }
-            if disks.busy {ProgressView().controlSize(.small)}
-            if !disks.unknown.isEmpty {T("disk.unknown").foregroundStyle(.orange).font(.caption)}
-            if !disks.failed.isEmpty {T("disk.error").foregroundStyle(.orange).font(.caption)}
+                DisclosureGroup(isExpanded:$showTimer) {
+                    VStack(alignment:.leading,spacing:8) {
+                        HStack {
+                            Slider(value:$length,in:5...720,step:5).accessibilityLabel(L("menu.custom.duration"))
+                            Text("\(Int(length)) "+L("min")).monospacedDigit().font(.caption)
+                        }
+                        HStack(spacing:5) {
+                            Button(L("min.minus")){model.addTime(-15)}.disabled(s.end==nil)
+                            Button(L("set.timer")){model.setTimer(length)}.buttonStyle(.borderedProminent)
+                            Button(L("indefinite")){model.setTimer(0)}
+                        }.controlSize(.small)
+                    }.padding(.top,5)
+                } label: {
+                    HStack {T("remaining").foregroundStyle(.secondary);Spacer();Text(s.remaining(at:model.now).map(time) ?? "∞").monospacedDigit()}
+                }.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                DisclosureGroup(isExpanded:$showOptions) {
+                    VStack(alignment:.leading,spacing:8) {
+                        Toggle(L("keep.display"),isOn:Binding(get:{model.session?.keepDisplay ?? false},set:{model.setDisplay($0)})).toggleStyle(.switch).controlSize(.small)
+                        row("display.off"){model.turnDisplayOff()}
+                    }.padding(.top,6)
+                } label:{T("menu.options")}.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+            } else if let last=model.history.last {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(fmt("menu.last.session",time(last.duration))).font(.callout.weight(.medium)).monospacedDigit()
+                    Text(recordTime(last.start)+" – "+recordTime(last.end)).font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                    .background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                    .accessibilityIdentifier("menu.last.session")
             }
             if !model.issue.isEmpty {T(model.issue).foregroundStyle(.orange).font(.caption)}
             Divider()
-            Toggle(L("pause"),isOn:Binding(get:{model.pauseTriggers},set:{if $0 {model.pause(forMinutes:nil)} else {model.resumeTriggers()}}))
-            Button(L("display.off")){model.turnDisplayOff()}
-            HStack{
-                Button(L("settings")+"…"){openWindow(id:"settings");NSApp.activate(ignoringOtherApps:true)}.keyboardShortcut(",")
-                Spacer()
-                Button(L("quit")){model.end(suppress:false); NSApp.terminate(nil)}.keyboardShortcut("q")
+            T("new.session").font(.caption).foregroundStyle(.secondary)
+            row("indefinite"){model.start(minutes:0)}
+                .accessibilityIdentifier("menu.start.indefinite")
+            presets("minutes",[5,10,15,20,30,45],factor:1,unit:"min")
+                .accessibilityIdentifier("menu.start.minutes")
+            presets("hours",[1,2,3,4,6,8,12],factor:60,unit:"hr")
+                .accessibilityIdentifier("menu.start.hours")
+            DisclosureGroup(isExpanded:$showCustom) {
+                VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        Stepper(value:$length,in:5...720,step:5) {Text("\(Int(length)) "+L("min")).monospacedDigit()}
+                        Button(L("start")){model.start(minutes:length)}
+                    }
+                    DatePicker(L("until"),selection:$until,displayedComponents:[.date,.hourAndMinute])
+                        .datePickerStyle(.compact)
+                    Button(L("start.until")){model.start(minutes:until.timeIntervalSinceNow/60)}.disabled(until<=model.now)
+                }.padding(.top,6)
+            } label:{T("menu.other")}.accessibilityIdentifier("menu.start.other")
+            if disks.moduleEnabled {
+                Divider()
+                DisclosureGroup(isExpanded:$showDisks) {
+                    VStack(alignment:.leading,spacing:7) {
+                        Button(L("disk.unmount")){confirmUnmount=true}.disabled(disks.busy || disks.selected.isEmpty)
+                        Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
+                        if disks.busy {ProgressView().controlSize(.small)}
+                        if !disks.unknown.isEmpty {T("disk.unknown").foregroundStyle(.orange).font(.caption)}
+                        if !disks.failed.isEmpty {T("disk.error").foregroundStyle(.orange).font(.caption)}
+                    }.padding(.top,6)
+                } label:{Label(L("disks"),systemImage:"externaldrive")}
+                    .confirmationDialog(L("disk.confirm"),isPresented:$confirmUnmount,titleVisibility:.visible) {
+                        Button(L("disk.unmount")){disks.unmountSelected()}
+                    } message:{T("disk.safety")}
             }
-        }.padding(16).frame(width:350)
+            if model.pauseTriggers {
+                row("resume"){model.resumeTriggers()}.foregroundStyle(.orange)
+            } else if !model.triggers.isEmpty {
+                Menu(L("pause")){
+                    ForEach([10,30,60,120],id:\.self){n in Button("\(n) "+L("min")){model.pause(forMinutes:Double(n))}}
+                    Button(L("indefinite")){model.pause(forMinutes:nil)}
+                }.menuStyle(.borderlessButton)
+            }
+            Divider()
+            row("menu.settings"){openWindow(id:"settings");NSApp.activate(ignoringOtherApps:true)}.keyboardShortcut(",")
+            Divider()
+            row("menu.about") {NSApp.activate(ignoringOtherApps:true);NSApp.orderFrontStandardAboutPanel(nil)}
+            Menu(L("menu.help")) {
+                Button(L("menu.guide")){if let u=URL(string:"https://github.com/zel0th/Melatonin#readme"){NSWorkspace.shared.open(u)}}
+                Button(L("menu.report")){if let u=URL(string:"https://github.com/zel0th/Melatonin/issues"){NSWorkspace.shared.open(u)}}
+            }.menuStyle(.borderlessButton)
+            Divider()
+            row("quit"){model.end(suppress:false);NSApp.terminate(nil)}.keyboardShortcut("q")
+        }.padding(13).frame(width:310)
     }
 }
 enum SectionID:String,CaseIterable,Identifiable {

@@ -158,3 +158,13 @@
 "stats.bin.3" = "1–2h";
 "stats.bin.4" = "2–4h";
 "stats.bin.5" = "4h+";
+
+"menu.custom.duration" = "Custom session duration";
+"menu.options" = "Session options";
+"menu.last.session" = "Last session: %@";
+"menu.other" = "Other duration";
+"menu.settings" = "Settings…";
+"menu.about" = "About Melatonin";
+"menu.help" = "Help";
+"menu.guide" = "User guide";
+"menu.report" = "Report a problem";

@@ -5,6 +5,7 @@ This document tracks implementation, not verification. The screenshots supplied 
 | Area | Present implementation | Still to build or verify |
 |---|---|---|
 | Settings | Native resizable window with full-screen behavior, sidebar/search and grouped form | Native window/UI tests, back/forward navigation and search over all settings |
+| Status menu | Compact vertical native menu, active timer and per-session options, last session when inactive, minute/hour presets, custom duration/end date, settings/about/help, optional collapsed disk actions | Native accessibility, keyboard, menu navigation and popover sizing tests, click behavior and additional session modes |
 | General | Launch at login, start at launch / wake | Left/right click preferences, close status menu on action, reset options, accessibility |
 | Sessions | Duration/defaults, time until a date, start or end, display and battery, thermal safeguards, Low Power Mode, user switch | App/download completion, timer vs wall-clock handling during sleep, after-session actions, supported screen saver/lock behavior |
 | Triggers | Ordered rule list, manual priority, timed pause, eight condition types | Nested all/any, import/export, per-trigger behavior, folder activity, signals and input scripts, device/network/media/meeting criteria, remembered pause |

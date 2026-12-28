@@ -158,3 +158,13 @@
 "stats.bin.3" = "1–2ч";
 "stats.bin.4" = "2–4ч";
 "stats.bin.5" = "4ч+";
+
+"menu.custom.duration" = "Длительность сеанса";
+"menu.options" = "Параметры сеанса";
+"menu.last.session" = "Последний сеанс: %@";
+"menu.other" = "Другая длительность";
+"menu.settings" = "Настройки…";
+"menu.about" = "О Melatonin";
+"menu.help" = "Помощь";
+"menu.guide" = "Руководство";
+"menu.report" = "Сообщить о проблеме";
