@@ -1,0 +1,81 @@
+import Foundation
+
+public struct Session: Equatable, Codable {
+    public enum Origin: String, Codable { case manual, trigger }
+    public let started: Date
+    public var end: Date?
+    public var origin: Origin
+    public var keepDisplay: Bool
+    public init(started: Date, end: Date?, origin: Origin, keepDisplay: Bool) {
+        self.started = started; self.end = end; self.origin = origin; self.keepDisplay = keepDisplay
+    }
+    public func remaining(at time: Date) -> TimeInterval? { end.map { max(0, $0.timeIntervalSince(time)) } }
+    public func expired(at time: Date) -> Bool { end.map { $0 <= time } ?? false }
+    public mutating func extend(by seconds: TimeInterval, at time: Date) {
+        if let end = end { self.end = max(time, end).addingTimeInterval(seconds) }
+    }
+}
+
+public struct Trigger: Codable, Identifiable, Equatable {
+    public enum Kind: String, CaseIterable, Codable {
+        case runningApp, frontmostApp, powerAdapter, battery, externalDisplay, mountedVolume, idle, schedule
+    }
+    public var id = UUID()
+    public var name = ""
+    public var kind: Kind = .runningApp
+    public var value = ""
+    public var enabled = true
+    public var keepDisplay = false
+    public init() {}
+    public func matches(_ s: Environment) -> Bool {
+        guard enabled else { return false }
+        switch kind {
+        case .runningApp: return !value.isEmpty && s.apps.contains(value)
+        case .frontmostApp: return !value.isEmpty && s.frontmost == value
+        case .powerAdapter: return s.onAC == true
+        case .battery: return s.onAC == false
+        case .externalDisplay: return s.displayCount > 1
+        case .mountedVolume: return !value.isEmpty && s.volumes.contains(value.lowercased())
+        case .idle: guard let minutes = Double(value), minutes > 0 else { return false }; return s.idleSeconds >= 60 * minutes
+        case .schedule:
+            let parts = value.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 2, parts.allSatisfy({ (0..<24).contains($0) }), parts[0] != parts[1] else { return false }
+            return parts[0] < parts[1] ? (parts[0]..<parts[1]).contains(s.hour) : s.hour >= parts[0] || s.hour < parts[1]
+        }
+    }
+}
+public struct Environment {
+    public var apps: Set<String>; public var frontmost: String?; public var onAC: Bool?
+    public var displayCount: Int; public var volumes: Set<String>; public var idleSeconds: Double; public var hour: Int
+    public init(apps: Set<String> = [], frontmost: String? = nil, onAC: Bool? = nil, displayCount: Int = 1, volumes: Set<String> = [], idleSeconds: Double = 0, hour: Int = 0) {
+        self.apps = apps; self.frontmost = frontmost; self.onAC = onAC; self.displayCount = displayCount
+        self.volumes = volumes; self.idleSeconds = idleSeconds; self.hour = hour
+    }
+}
+public struct Volume: Codable, Identifiable, Equatable {
+    public var id: String; public var name: String; public var mountPath: String?
+    public var external: Bool; public var physical: Bool; public var local: Bool; public var protected: Bool
+    public init(id: String, name: String, mountPath: String?, external: Bool, physical: Bool, local: Bool, protected: Bool) {
+        self.id = id.lowercased(); self.name = name; self.mountPath = mountPath; self.external = external; self.physical = physical; self.local = local; self.protected = protected
+    }
+    public var safe: Bool {
+        guard UUID(uuidString: id) != nil, external, physical, local, !protected else { return false }
+        guard let path = mountPath else { return true }
+        return path.hasPrefix("/Volumes/") && !path.dropFirst("/Volumes/".count).contains("/")
+    }
+}
+public enum DiskPolicy {
+    public static func unmountCandidates(_ volumes: [Volume], selected: Set<String>) -> [Volume] {
+        let counts = Dictionary(grouping: volumes, by: \.id)
+        return volumes.filter { $0.safe && $0.mountPath != nil && selected.contains($0.id) && counts[$0.id]?.count == 1 }
+    }
+    public static func remountCandidates(_ volumes: [Volume], pending: Set<String>, selected: Set<String>) -> [Volume] {
+        let counts = Dictionary(grouping: volumes, by: \.id)
+        return volumes.filter { $0.safe && $0.mountPath == nil && pending.contains($0.id) && selected.contains($0.id) && counts[$0.id]?.count == 1 }
+    }
+}
+public struct SessionRecord: Codable, Identifiable {
+    public var id = UUID(); public let start: Date; public let end: Date; public let origin: Session.Origin
+    public init(_ s: Session, at date: Date) { start = s.started; end = max(s.started,date); origin = s.origin }
+    public var duration: TimeInterval { end.timeIntervalSince(start) }
+}

@@ -1,0 +1,38 @@
+name: WakeGlass native macOS build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wakeglass-macos
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: SDK and architecture
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun --sdk macosx --show-sdk-version
+          swiftc --version
+      - name: Localization and native tests
+        run: |
+          python3 scripts/check-localizations.py
+          swift test
+      - name: Build, ad hoc sign and check bundle
+        run: bash scripts/package.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: wakeglass-preview-0.1.0
+          path: |
+            dist/WakeGlass-0.1.0-macOS-arm64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

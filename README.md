@@ -1,2 +1,26 @@
 # WakeGlass
-Native macOS keep-awake and external drive manager · Управление сном и безопасным извлечением дисков
+
+**Русский** · [English below](#english)
+
+Утилита для macOS с нативным меню и настройками на SwiftUI. Управление сеансами предотвращения сна, триггеры, горячие клавиши и безопасное извлечение выбранных внешних томов перед сном. Независимый проект, не использует исходный код Amphetamine или Jettison.
+
+## Функционал предпросмотра
+
+- Ручные сеансы на время или бессрочно, таймер, удержание дисплея; пользовательские условия по приложению, источнику питания, экрану, простою, времени и томам.
+- Системные IOKit assertions, настройка предельного заряда, локальные уведомления и история сеансов.
+- Горячие клавиши через публичный API Carbon, запуск при входе через ServiceManagement, автоматическая светлая/тёмная тема.
+- Явно выбранные внешние локальные тома: безопасное размонтирование без force перед сном, опционально при выключении экрана; повторное подключение по UUID после пробуждения. USB/Thunderbolt и другие физические шины проверяются по данным системы. Неизвестные/виртуальные/системные тома исключаются.
+- Опциональная периодическая активность только на чтение выбранного файла.
+- Русская и английская локализации.
+
+### Безопасность и ограничения
+
+Предпросмотр, не готовый к эксплуатации на важных дисках без проверки. Не подключайте диски с единственными копиями данных для теста. Настройте и сначала проверьте каждый том вручную. Не извлекаем диск принудительно, не снимаем блокировки процессов, не устанавливаем root helper, не отключаем защиту macOS. Системный сон не всегда можно задержать; подтверждайте, что том действительно размонтирован до отключения кабеля. Повторное подключение только томов, успешно размонтированных WakeGlass. Некоторые APFS, зашифрованные, виртуальные, сетевые тома могут не поддерживаться; сетевой NAS, Time Machine, принудительное закрытие приложений и аппаратное поведение при закрытии крышки не проверены и не включены в обещания предварительной версии. Режим закрытой крышки, заставка и блокировка управляются macOS; WakeGlass не переопределяет системную защиту.
+
+Сборка: `swift test`, `bash scripts/package.sh` на macOS с Xcode. CI целится в Xcode 27 и Apple Silicon. Артефакт с ad hoc подписью, без нотаризации; Developer ID планируется отдельно. Репозиторий MIT, без телеметрии.
+
+## English
+
+WakeGlass is an independent open-source macOS menu bar utility combining timed and indefinite awake sessions, conditional triggers, keyboard shortcuts, optional drive activity, and safe unmount/remount of explicitly selected external local volumes. Native SwiftUI settings, English and Russian localization, system appearance, local statistics, no telemetry.
+
+This is a **preview**, not a claim of full equivalence or physical sleep/eject verification. No forced unmount, root helper, internal or system disks, or bypass of macOS closed-lid and security policy. Busy volumes remain mounted. Test with disposable media first. Never disconnect a volume until it is visibly unmounted. Unsupported, ambiguous, or unknown disks fail closed. Network shares and Time Machine are not automated in this preview. Build and unit-test with SwiftPM; package using the included script on a macOS ARM64 host. CI builds with Xcode 27. Preview binary is ad hoc signed, not notarized. MIT.
