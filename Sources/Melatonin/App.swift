@@ -8,8 +8,16 @@ func T(_ key:String)->Text { Text(verbatim:L(key)) }
 func fmt(_ key:String,_ args:CVarArg...)->String { String(format:L(key),arguments:args) }
 
 #if !MELATONIN_SCREENSHOTS
+@MainActor final class AutomationDelegate:NSObject,NSApplicationDelegate {
+    static weak var model:Model?
+    func application(_ application:NSApplication,open urls:[URL]) {
+        for url in urls.prefix(8) {Self.model?.handleAutomation(url)}
+    }
+}
 @main @MainActor struct MelatoninApp:App {
-    @StateObject private var model=Model()
+    @NSApplicationDelegateAdaptor(AutomationDelegate.self) private var automationDelegate
+    @StateObject private var model:Model
+    init(){let m=Model();_model=StateObject(wrappedValue:m);AutomationDelegate.model=m}
     var body:some Scene {
         MenuBarExtra {
             Panel(model:model)
@@ -216,6 +224,13 @@ struct SettingsScreen:View {
                 
                 Button(L("settings.power")) { if let url=URL(string:"x-apple.systempreferences:com.apple.Battery-Settings.extension"){NSWorkspace.shared.open(url)} }
             } header:{T("general.start")}
+            Section {
+                Toggle(L("links.enable"),isOn:$model.allowLinks)
+                Toggle(L("links.start"),isOn:$model.allowLinkStart).disabled(!model.allowLinks)
+                T("links.help").font(.caption).foregroundStyle(.secondary)
+                Text("melatonin://start?minutes=60").font(.caption.monospaced()).textSelection(.enabled)
+                Text("melatonin://signal?name=work&ttl=60").font(.caption.monospaced()).textSelection(.enabled)
+            } header:{T("links.section")}
             if !model.issue.isEmpty { T(model.issue).foregroundStyle(.orange) }
         case .session:
             Section {
@@ -246,13 +261,25 @@ struct SettingsScreen:View {
                     Toggle(L("enabled"),isOn:$rule.enabled)
                     TextField(L("name"),text:$rule.name)
                     Picker(L("condition"),selection:$rule.kind){ForEach(Trigger.Kind.allCases,id:\.self){k in T("rule."+k.rawValue).tag(k)}}
-                    if [.runningApp,.frontmostApp,.mountedVolume,.idle,.schedule].contains(rule.kind) {
-                        TextField(L(rule.kind == .schedule ? "rule.hours" : rule.kind == .idle ? "min" : "value"),text:$rule.value)
+                    if [.runningApp,.frontmostApp,.mountedVolume,.idle,.schedule,.signal].contains(rule.kind) {
+                        TextField(L(rule.kind == .schedule ? "rule.hours" : rule.kind == .idle ? "min" : rule.kind == .signal ? "signal.name" : "value"),text:$rule.value)
                     }
                     if rule.kind == .runningApp || rule.kind == .frontmostApp {Button(L("choose.app")){model.chooseApp(for:rule.id)}}
                     if rule.kind == .mountedVolume {
                         Menu(L("disk.choose")) {ForEach(disks.volumes){v in Button(v.name){rule.value=v.id}}}
                     }
+                    if !rule.additionalConditions.isEmpty {
+                        Picker(L("match.mode"),selection:$rule.matchMode){T("match.all").tag(Trigger.MatchMode.all);T("match.any").tag(Trigger.MatchMode.any)}
+                    }
+                    ForEach($rule.additionalConditions){$condition in
+                        VStack(alignment:.leading,spacing:6){
+                            HStack{Picker(L("condition"),selection:$condition.kind){ForEach(Trigger.Kind.allCases,id:\.self){k in T("rule."+k.rawValue).tag(k)}};Button(role:.destructive){rule.additionalConditions.removeAll{$0.id==condition.id}}label:{Image(systemName:"minus.circle")}.buttonStyle(.borderless).accessibilityLabel(L("delete.condition"))}
+                            if [.runningApp,.frontmostApp,.mountedVolume,.idle,.schedule,.signal].contains(condition.kind){TextField(L(condition.kind == .schedule ? "rule.hours" : condition.kind == .idle ? "min" : condition.kind == .signal ? "signal.name":"value"),text:$condition.value)}
+                            if condition.kind == .runningApp || condition.kind == .frontmostApp {Button(L("choose.app")){model.chooseApp(for:rule.id,conditionID:condition.id)}}
+                            if condition.kind == .mountedVolume {Menu(L("disk.choose")){ForEach(disks.volumes){v in Button(v.name){condition.value=v.id}}}}
+                        }.padding(.vertical,4)
+                    }
+                    Button{rule.additionalConditions.append(TriggerCondition())}label:{Label(L("add.condition"),systemImage:"plus")}.disabled(rule.additionalConditions.count>=15)
                     Toggle(L("keep.display"),isOn:$rule.keepDisplay)
                     Button(role:.destructive){model.triggers.removeAll{$0.id==rule.id}}label:{T("delete")}
                 } header:{Text(rule.name.isEmpty ? L("condition"):rule.name)}

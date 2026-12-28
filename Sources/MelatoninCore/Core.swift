@@ -16,19 +16,12 @@ public struct Session: Equatable, Codable {
     }
 }
 
-public struct Trigger: Codable, Identifiable, Equatable {
-    public enum Kind: String, CaseIterable, Codable {
-        case runningApp, frontmostApp, powerAdapter, battery, externalDisplay, mountedVolume, idle, schedule
-    }
+public struct TriggerCondition: Codable, Identifiable, Equatable {
     public var id = UUID()
-    public var name = ""
-    public var kind: Kind = .runningApp
-    public var value = ""
-    public var enabled = true
-    public var keepDisplay = false
-    public init() {}
+    public var kind: Trigger.Kind
+    public var value: String
+    public init(kind:Trigger.Kind = .runningApp, value:String = "") {self.kind=kind;self.value=value}
     public func matches(_ s: Environment) -> Bool {
-        guard enabled else { return false }
         switch kind {
         case .runningApp: return !value.isEmpty && s.apps.contains(value)
         case .frontmostApp: return !value.isEmpty && s.frontmost == value
@@ -36,20 +29,62 @@ public struct Trigger: Codable, Identifiable, Equatable {
         case .battery: return s.onAC == false
         case .externalDisplay: return s.displayCount > 1
         case .mountedVolume: return !value.isEmpty && s.volumes.contains(value.lowercased())
-        case .idle: guard let minutes = Double(value), minutes > 0 else { return false }; return s.idleSeconds >= 60 * minutes
+        case .idle: guard let minutes=Double(value),minutes.isFinite,minutes>0 else{return false};return s.idleSeconds>=60*minutes
         case .schedule:
-            let parts = value.split(separator: "-").compactMap { Int($0) }
-            guard parts.count == 2, parts.allSatisfy({ (0..<24).contains($0) }), parts[0] != parts[1] else { return false }
-            return parts[0] < parts[1] ? (parts[0]..<parts[1]).contains(s.hour) : s.hour >= parts[0] || s.hour < parts[1]
+            let parts=value.split(separator:"-",omittingEmptySubsequences:false)
+            guard parts.count==2,let first=Int(parts[0]),let last=Int(parts[1]),(0..<24).contains(first),(0..<24).contains(last),first != last else{return false}
+            return first<last ? (first..<last).contains(s.hour):s.hour>=first || s.hour<last
+        case .signal: return AutomationCommand.validSignal(value) && s.signals.contains(value)
         }
+    }
+}
+public struct Trigger: Codable, Identifiable, Equatable {
+    public enum Kind: String, CaseIterable, Codable {
+        case runningApp, frontmostApp, powerAdapter, battery, externalDisplay, mountedVolume, idle, schedule, signal
+    }
+    public enum MatchMode:String,CaseIterable,Codable {case all,any}
+    public var id=UUID()
+    public var name=""
+    public var kind:Kind = .runningApp
+    public var value=""
+    public var enabled=true
+    public var keepDisplay=false
+    public var matchMode:MatchMode = .all
+    public var additionalConditions:[TriggerCondition] = []
+    public init(){}
+    enum CodingKeys:String,CodingKey{case id,name,kind,value,enabled,keepDisplay,matchMode,additionalConditions}
+    public init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        id=try c.decodeIfPresent(UUID.self,forKey:.id) ?? UUID()
+        name=try c.decodeIfPresent(String.self,forKey:.name) ?? ""
+        kind=try c.decode(Kind.self,forKey:.kind)
+        value=try c.decodeIfPresent(String.self,forKey:.value) ?? ""
+        enabled=try c.decodeIfPresent(Bool.self,forKey:.enabled) ?? true
+        keepDisplay=try c.decodeIfPresent(Bool.self,forKey:.keepDisplay) ?? false
+        matchMode=try c.decodeIfPresent(MatchMode.self,forKey:.matchMode) ?? .all
+        additionalConditions=try c.decodeIfPresent([TriggerCondition].self,forKey:.additionalConditions) ?? []
+    }
+    public func matches(_ s:Environment)->Bool {
+        guard enabled,additionalConditions.count<=15 else{return false}
+        let first=TriggerCondition(kind:kind,value:value).matches(s)
+        switch matchMode{
+        case .all:return first && additionalConditions.allSatisfy{$0.matches(s)}
+        case .any:return first || additionalConditions.contains{$0.matches(s)}
+        }
+    }
+    public var configuredSignals:Set<String>{
+        guard enabled else{return []}
+        let first=kind == .signal ? [value]:[]
+        return Set((first+additionalConditions.filter{$0.kind == .signal}.map(\.value)).filter(AutomationCommand.validSignal))
     }
 }
 public struct Environment {
     public var apps: Set<String>; public var frontmost: String?; public var onAC: Bool?
     public var displayCount: Int; public var volumes: Set<String>; public var idleSeconds: Double; public var hour: Int
-    public init(apps: Set<String> = [], frontmost: String? = nil, onAC: Bool? = nil, displayCount: Int = 1, volumes: Set<String> = [], idleSeconds: Double = 0, hour: Int = 0) {
+    public var signals:Set<String>
+    public init(apps: Set<String> = [], frontmost: String? = nil, onAC: Bool? = nil, displayCount: Int = 1, volumes: Set<String> = [], idleSeconds: Double = 0, hour: Int = 0, signals:Set<String> = []) {
         self.apps = apps; self.frontmost = frontmost; self.onAC = onAC; self.displayCount = displayCount
-        self.volumes = volumes; self.idleSeconds = idleSeconds; self.hour = hour
+        self.volumes = volumes; self.idleSeconds = idleSeconds; self.hour = hour; self.signals=signals
     }
 }
 public struct Volume: Codable, Identifiable, Equatable {

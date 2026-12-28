@@ -14,6 +14,10 @@
 - Опциональная периодическая активность только на чтение выбранного файла.
 - Русская и английская локализации.
 
+### Локальная автоматизация
+
+Ссылки отключены по умолчанию. При явном включении можно использовать `melatonin://end`, `melatonin://pause?minutes=15`, `melatonin://resume`, `melatonin://signal?name=work&ttl=60` (только для заранее настроенного триггера, TTL 1–3600 секунд); отдельный переключатель разрешает `melatonin://start?minutes=60` (0 — бессрочно, максимум 1440). Ссылки не выполняют shell-команды, не работают с файлами и не управляют дисками. В правилах доступны группы «Все условия/Любое условие»; старые одиночные правила сохраняются.
+
 ### Скриншоты
 
 Реальные нативные экраны Melatonin на macOS 27. Статистика показана на демонстрационных данных; модуль дисков в примере включён для показа настроек.
@@ -42,6 +46,10 @@ Melatonin is an independent open-source macOS menu bar utility combining timed a
 
 This is a **preview**, not a claim of full equivalence or physical sleep/eject verification. No forced unmount, root helper, internal or system disks, or bypass of macOS closed-lid and security policy. Busy volumes remain mounted. Test with disposable media first. Before disconnecting a cable, eject the whole physical disk using macOS; unmounting one sibling volume is insufficient. A timed-out or unverified operation is marked unknown and cannot retry automatically until the user checks it. Remount receipts bind to the same attached IOKit media and do not survive restart. Unsupported, ambiguous, or unknown disks fail closed. Network shares and Time Machine are not automated in this preview. Build and unit-test with SwiftPM; package using the included script on a macOS ARM64 host. CI builds with Xcode 27. Preview binary is ad hoc signed, not notarized. MIT.
 
+
+### Local automation
+
+Disabled by default. With explicit opt-in, local URL commands `end`, `pause?minutes=15`, `resume`, and `signal?name=work&ttl=60` are supported under the `melatonin://` scheme; a separate setting allows `start?minutes=60` (0 means indefinitely, max 1440). Signals must match a configured trigger and expire within 1–3600 seconds. URLs cannot run scripts, access files, or control disks. Triggers support flat all/any groups and migrate older single-condition rules.
 
 ### Screenshots
 

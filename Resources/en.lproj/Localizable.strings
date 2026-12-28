@@ -168,3 +168,15 @@
 "menu.help" = "Help";
 "menu.guide" = "User guide";
 "menu.report" = "Report a problem";
+
+"rule.signal" = "External signal";
+"signal.name" = "Signal name";
+"match.mode" = "Conditions";
+"match.all" = "All conditions (AND)";
+"match.any" = "Any condition (OR)";
+"add.condition" = "Add condition";
+"delete.condition" = "Remove condition";
+"links.section" = "Local automation";
+"links.enable" = "Allow Melatonin links";
+"links.start" = "Allow links to start a session";
+"links.help" = "Off by default. When enabled, links can end or pause sessions, and send expiring signals to configured triggers. Starting a session directly requires the second switch. No disk operations or scripts are accepted from links."; 

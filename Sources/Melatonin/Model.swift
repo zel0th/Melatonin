@@ -27,6 +27,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     @Published var launchAtLogin = false
     @Published var startOnLaunch = false { didSet { persist() } }
     @Published var startOnWake = false { didSet { persist() } }
+    @Published var allowLinks = false { didSet { if !allowLinks {signals.clear()};persist() } }
+    @Published var allowLinkStart = false { didSet {persist()} }
+    private var signals=SignalStore()
     @Published var endOnUserSwitch = false { didSet { persist() } }
     @Published var pauseLowPower = true { didSet { persist() } }
     @Published var thermalGuard = true { didSet { persist() } }
@@ -73,6 +76,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         hotkeys = Self.decode([String:HotKey].self, d.data(forKey:"hotkeys")) ?? [:]
         launchAtLogin = SMAppService.mainApp.status == .enabled
         startOnLaunch = d.bool(forKey:"startOnLaunch"); startOnWake = d.bool(forKey:"startOnWake")
+        allowLinks=d.bool(forKey:"allowLinks");allowLinkStart=d.bool(forKey:"allowLinkStart")
         endOnUserSwitch = d.bool(forKey:"endOnUserSwitch")
         pauseLowPower = d.object(forKey:"pauseLowPower") as? Bool ?? true
         thermalGuard = d.object(forKey:"thermalGuard") as? Bool ?? true
@@ -121,7 +125,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private func persist() {
         guard loaded else { return }
         let d=UserDefaults.standard
-        d.set(startOnLaunch,forKey:"startOnLaunch"); d.set(startOnWake,forKey:"startOnWake"); d.set(endOnUserSwitch,forKey:"endOnUserSwitch"); d.set(pauseLowPower,forKey:"pauseLowPower"); d.set(thermalGuard,forKey:"thermalGuard"); d.set(pauseUntil,forKey:"pauseUntil"); d.set(dimInactiveIcon,forKey:"dimInactiveIcon"); d.set(shortTime,forKey:"shortTime")
+        d.set(allowLinks,forKey:"allowLinks");d.set(allowLinkStart,forKey:"allowLinkStart");d.set(startOnLaunch,forKey:"startOnLaunch"); d.set(startOnWake,forKey:"startOnWake"); d.set(endOnUserSwitch,forKey:"endOnUserSwitch"); d.set(pauseLowPower,forKey:"pauseLowPower"); d.set(thermalGuard,forKey:"thermalGuard"); d.set(pauseUntil,forKey:"pauseUntil"); d.set(dimInactiveIcon,forKey:"dimInactiveIcon"); d.set(shortTime,forKey:"shortTime")
         d.set(duration,forKey:"duration"); d.set(keepDisplay,forKey:"display"); d.set(lowBattery,forKey:"lowBattery"); d.set(stopOnBattery,forKey:"stopOnBattery")
         d.set(endOnSleep,forKey:"endOnSleep"); d.set(pauseTriggers,forKey:"pauseTriggers"); d.set(allowNotifications,forKey:"notifications")
         d.set(showTime,forKey:"showTime"); d.set(icon,forKey:"icon"); d.set(alivePath,forKey:"alivePath");d.set(aliveInterval,forKey:"aliveInterval")
@@ -175,7 +179,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         let e=MelatoninCore.Environment(apps:Set(ws.runningApplications.compactMap(\.bundleIdentifier)),frontmost:ws.frontmostApplication?.bundleIdentifier,
             onAC:power.0,displayCount:NSScreen.screens.count,volumes:Set(disks.volumes.map(\.id)),
             idleSeconds:CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.init(rawValue:UInt32.max) ?? .null),
-            hour:Calendar.current.component(.hour,from:Date()))
+            hour:Calendar.current.component(.hour,from:Date()),signals:signals.active(at:Date()))
         return triggers.filter{$0.matches(e)}
     }
     private func guardReason() -> String? {
@@ -231,10 +235,26 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         if panel.runModal() == .OK,let url=panel.url {alivePath=url.path}
     }
-    func chooseApp(for id:UUID) {
+    func chooseApp(for id:UUID, conditionID:UUID?=nil) {
         let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         panel.directoryURL=URL(fileURLWithPath:"/Applications");panel.allowedContentTypes=[.application]
-        if panel.runModal() == .OK,let url=panel.url,let bundle=Bundle(url:url)?.bundleIdentifier,let index=triggers.firstIndex(where:{$0.id==id}) {triggers[index].value=bundle}
+        if panel.runModal() == .OK,let url=panel.url,let bundle=Bundle(url:url)?.bundleIdentifier,let index=triggers.firstIndex(where:{$0.id==id}) {
+            if let conditionID,let j=triggers[index].additionalConditions.firstIndex(where:{$0.id==conditionID}){triggers[index].additionalConditions[j].value=bundle}
+            else if conditionID==nil {triggers[index].value=bundle}
+        }
+    }
+    func handleAutomation(_ url:URL) {
+        guard allowLinks,let command=AutomationCommand.parse(url) else{return}
+        switch command {
+        case .start(let minutes):guard allowLinkStart else{return};start(minutes:Double(minutes),origin:.script)
+        case .end:end()
+        case .pause(let minutes):pause(forMinutes:minutes.map(Double.init))
+        case .resume:resumeTriggers()
+        case .signal(let name,let ttl):
+            let configured=triggers.reduce(into:Set<String>()){$0.formUnion($1.configuredSignals)}
+            guard signals.receive(name:name,ttl:ttl,allowed:configured,at:Date()) else{return}
+        }
+        lastRuleCheck=Date.distantPast;tick()
     }
     func registerHotKeys() {
         guard loaded else {return}

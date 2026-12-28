@@ -8,7 +8,7 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
-ditto -x -k dist/Melatonin-0.1.0-macOS-arm64.zip "$TMP"
+ditto -x -k dist/Melatonin-0.1.1-macOS-arm64.zip "$TMP"
 APP="$TMP/Melatonin.app"
 BIN="$APP/Contents/MacOS/Melatonin"
 test -x "$BIN"
