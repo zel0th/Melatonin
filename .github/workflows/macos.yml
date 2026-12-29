@@ -41,7 +41,9 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
-      - name: Capture real native README views
+      - name: Capture real native README views and test running-app lifetime
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash scripts/screenshots.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:

@@ -19,9 +19,91 @@ import Darwin
     private var window:NSWindow?
     func applicationDidFinishLaunching(_ notification:Notification) {
         Task { @MainActor in
-            do { try await captureAll(); print("Native documentation captures complete."); fflush(stdout); exit(0) }
+            do {
+                if let path=ProcessInfo.processInfo.environment["MELATONIN_LIFETIME_FIXTURE_APP"],
+                   let dir=ProcessInfo.processInfo.environment["MELATONIN_LIFETIME_FIXTURE_DIR"] {
+                    try await verifyAppLifetime(appURL:URL(fileURLWithPath:path),directory:URL(fileURLWithPath:dir,isDirectory:true))
+                    print("Native app-lifetime fixture complete.")
+                } else {
+                    try await captureAll()
+                    print("Native documentation captures complete.")
+                }
+                fflush(stdout); exit(0)
+            }
             catch { fputs("Capture failed: \(error)\n",stderr); exit(1) }
         }
+    }
+    // This path is compiled into the documentation fixture binary only. It
+    // exercises the production Model and real macOS awake assertion on a
+    // disposable hosted test app, never any app or disk belonging to the owner.
+    enum LifetimeError: Error { case timeout(String), invalid(String), pmsetFailed }
+    private func waitFor(_ description:String, _ predicate:() throws -> Bool) async throws {
+        for _ in 0..<75 {
+            if try predicate() { return }
+            try await Task.sleep(nanoseconds:200_000_000)
+        }
+        throw LifetimeError.timeout(description)
+    }
+    private func ownsAwakeAssertion() throws -> Bool {
+        let process=Process(), output=Pipe()
+        process.executableURL=URL(fileURLWithPath:"/usr/bin/pmset")
+        process.arguments=["-g","assertions"]
+        process.standardOutput=output
+        process.standardError=FileHandle.nullDevice
+        try process.run()
+        let data=output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus==0 else {throw LifetimeError.pmsetFailed}
+        let pid=ProcessInfo.processInfo.processIdentifier
+        return String(decoding:data,as:UTF8.self).split(separator:"\n").contains {
+            $0.contains("pid \(pid)(") && $0.contains("Melatonin active session")
+        }
+    }
+    private func verifyAppLifetime(appURL:URL,directory:URL) async throws {
+        guard Bundle.main.bundleIdentifier == "com.zel0th.Melatonin.LifetimeHarness",
+              Bundle(url:appURL)?.bundleIdentifier == "com.zel0th.Melatonin.DisposableTestApp" else {throw LifetimeError.invalid("fixture bundle IDs")}
+        let model=Model()
+        guard !model.disks.moduleEnabled, !model.disks.automatic,
+              !model.startOnLaunch, !model.startOnWake, model.triggers.isEmpty,
+              model.hotkeys.isEmpty, !model.aliveEnabled, !model.allowNotifications else {throw LifetimeError.invalid("fixture isolation")}
+        model.pauseTriggers=true
+        defer {model.end(suppress:false)}
+        let configuration=NSWorkspace.OpenConfiguration()
+        configuration.activates=false
+        configuration.createsNewApplicationInstance=true
+        configuration.addsToRecentItems=false
+        configuration.promptsUserIfNeeded=false
+        configuration.allowsRunningApplicationSubstitution=false
+        configuration.environment=["MELATONIN_DISPOSABLE_DIR":directory.path]
+        let helper=try await NSWorkspace.shared.openApplication(at:appURL,configuration:configuration)
+        defer {if !helper.isTerminated {_ = helper.terminate()}}
+        let fm=FileManager.default
+        try await waitFor("helper open window and regular app identity") {
+            fm.fileExists(atPath:directory.appendingPathComponent("ready").path) &&
+            model.runningAppTargets().contains { $0.application.isEqual(helper) }
+        }
+        guard let target=model.runningAppTargets().first(where:{$0.application.isEqual(helper)}) else {
+            throw LifetimeError.invalid("helper launch not in menu")
+        }
+        model.startUntilApp(target)
+        guard model.session?.origin == .appOrDownload, model.appSessionName == target.name else {
+            throw LifetimeError.invalid("app lifetime start: \(model.issue)")
+        }
+        try await waitFor("own system assertion active") {try ownsAwakeAssertion()}
+        try Data().write(to:directory.appendingPathComponent("close"),options:.atomic)
+        try await waitFor("helper window closed without quitting") {fm.fileExists(atPath:directory.appendingPathComponent("closed").path)}
+        for _ in 0..<6 {
+            try await Task.sleep(nanoseconds:250_000_000)
+            guard !helper.isTerminated, model.session?.origin == .appOrDownload,
+                  try ownsAwakeAssertion() else {throw LifetimeError.invalid("closing a window prematurely ended the session")}
+        }
+        print("PASS closing a disposable app window retains the selected session and owned assertion")
+        try Data().write(to:directory.appendingPathComponent("quit"),options:.atomic)
+        try await waitFor("selected app quit; model session and owned assertion released") {
+            guard helper.isTerminated, model.session == nil, model.appSessionName == nil else{return false}
+            return try !ownsAwakeAssertion()
+        }
+        print("PASS quitting the exact selected regular app releases Melatonin's own awake assertion")
     }
     private func captureAll() async throws {
         guard let output=ProcessInfo.processInfo.environment["MELATONIN_SCREENSHOT_DIR"] else { throw CaptureError.missingDirectory }

@@ -16,3 +16,30 @@ for LANG_CODE in en ru; do
   for N in menu menu-app-session settings extensions statistics; do test -s "$OUT/$N.png"; done
 done
 (cd dist/readme-screenshots && shasum -a 256 en/*.png ru/*.png > SHA256SUMS)
+# Use a unique bundle ID and disposable app, on the hosted runner only.
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then exit 0; fi
+# Reuse this already built test binary; the actual release bundle is untouched.
+HARNESS="$TMP/MelatoninLifetimeHarness.app"
+ditto "$APP" "$HARNESS"
+plutil -replace CFBundleIdentifier -string com.zel0th.Melatonin.LifetimeHarness "$HARNESS/Contents/Info.plist"
+plutil -remove CFBundleURLTypes "$HARNESS/Contents/Info.plist"
+codesign --force --sign - "$HARNESS"
+HELPER="$TMP/DisposableTestApp.app"
+mkdir -p "$HELPER/Contents/MacOS" "$TMP/lifetime-signals"
+cat > "$HELPER/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>DisposableTestApp</string>
+<key>CFBundleIdentifier</key><string>com.zel0th.Melatonin.DisposableTestApp</string>
+<key>CFBundleExecutable</key><string>DisposableTestApp</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+</dict></plist>
+PLIST
+swiftc -parse-as-library scripts/AppLifetimeFixture.swift -o "$HELPER/Contents/MacOS/DisposableTestApp"
+codesign --force --sign - "$HELPER"
+MELATONIN_LIFETIME_FIXTURE_APP="$HELPER" MELATONIN_LIFETIME_FIXTURE_DIR="$TMP/lifetime-signals" \
+  "$HARNESS/Contents/MacOS/Melatonin" -disk.module NO -disk.auto NO -startOnLaunch NO -startOnWake NO -pauseTriggers YES -aliveEnabled NO -notifications NO
+
