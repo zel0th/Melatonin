@@ -35,9 +35,9 @@ jobs:
         run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: melatonin-preview-0.1.1
+          name: melatonin-preview-0.1.2
           path: |
-            dist/Melatonin-0.1.1-macOS-arm64.zip
+            dist/Melatonin-0.1.2-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

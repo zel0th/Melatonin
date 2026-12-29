@@ -41,6 +41,12 @@ import Darwin
             model.history.append(SessionRecord(session,at:time.addingTimeInterval(Double((day%6+1)*1800))))
         }
         try await shot(Panel(model:model).environmentObject(model.disks), name:"menu", size:NSSize(width:310,height:440),title:"Melatonin",directory:dir, menu:true)
+        let priorSession=model.session
+        model.session=Session(started:now.addingTimeInterval(-15*60),end:nil,origin:.appOrDownload,keepDisplay:true)
+        model.setFixtureAppSessionName("Example Editor")
+        try await shot(Panel(model:model).environmentObject(model.disks), name:"menu-app-session", size:NSSize(width:310,height:440),title:"Melatonin",directory:dir, menu:true)
+        model.setFixtureAppSessionName(nil)
+        model.session=priorSession
         try await shot(SettingsScreen(model:model,initialSection:.session).environmentObject(model.disks).background(SettingsWindowBridge()),name:"settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         model.disks.enableModule(true)
         try await shot(SettingsScreen(model:model,initialSection:.extensions).environmentObject(model.disks).background(SettingsWindowBridge()),name:"extensions",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)

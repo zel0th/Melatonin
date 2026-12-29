@@ -14,5 +14,5 @@ for f in "$APP"/Contents/Resources/*.lproj/Localizable.strings; do plutil -lint 
 codesign --force --sign - --options runtime "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 test "$(lipo -archs "$APP/Contents/MacOS/Melatonin")" = arm64
-ditto -c -k --sequesterRsrc --keepParent "$APP" dist/Melatonin-0.1.1-macOS-arm64.zip
-(cd dist && shasum -a 256 Melatonin-0.1.1-macOS-arm64.zip > SHA256SUMS)
+ditto -c -k --sequesterRsrc --keepParent "$APP" dist/Melatonin-0.1.2-macOS-arm64.zip
+(cd dist && shasum -a 256 Melatonin-0.1.2-macOS-arm64.zip > SHA256SUMS)

@@ -13,6 +13,6 @@ for LANG_CODE in en ru; do
   mkdir -p "$OUT"
   if [[ "$LANG_CODE" == ru ]]; then LOCALE=ru_RU; else LOCALE=en_US; fi
   MELATONIN_SCREENSHOT_DIR="$OUT" "$APP/Contents/MacOS/Melatonin" -AppleLanguages "($LANG_CODE)" -AppleLocale "$LOCALE"
-  for N in menu settings extensions statistics; do test -s "$OUT/$N.png"; done
+  for N in menu menu-app-session settings extensions statistics; do test -s "$OUT/$N.png"; done
 done
 (cd dist/readme-screenshots && shasum -a 256 en/*.png ru/*.png > SHA256SUMS)

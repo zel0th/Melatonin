@@ -8,6 +8,13 @@ import IOKit
 import Darwin
 import UniformTypeIdentifiers
 
+struct LiveAppTarget: Identifiable {
+    let identity: AppProcessIdentity
+    let application: NSRunningApplication
+    let name: String
+    var id: AppProcessIdentity { identity }
+}
+
 struct HotKey: Codable, Equatable { var keyCode: UInt32; var modifiers: UInt32; var label: String }
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case toggle, start, end, display, displayOff, pause, unmount, mount
@@ -16,6 +23,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
 @MainActor final class Model: ObservableObject {
     @Published var session: Session?
+    @Published private(set) var appSessionName: String?
+    private var appSessionTarget: LiveAppTarget?
+    private let isScreenshotFixture: Bool
     @Published var now = Date()
     @Published var duration = 0.0 { didSet { persist() } }
     @Published var keepDisplay = false { didSet { persist() } }
@@ -60,6 +70,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private var sleeping = false
     private var loaded = false
     init(screenshotFixture:Bool = false) {
+        isScreenshotFixture=screenshotFixture
         disks=DiskController(screenshotFixture:screenshotFixture)
         // Documentation rendering uses in-memory examples only, no global hooks or power assertions.
         if screenshotFixture { return }
@@ -146,17 +157,52 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         let content = UNMutableNotificationContent(); content.title="Melatonin"; content.body=L(key)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
     }
-    func start(minutes:Double?=nil, origin:Session.Origin = .manual, display:Bool?=nil, triggerID:UUID?=nil) {
+    private func liveIdentity(_ app: NSRunningApplication) -> AppProcessIdentity? {
+        guard !app.isTerminated, let bundle=app.bundleIdentifier, let launched=app.launchDate else { return nil }
+        let value=AppProcessIdentity(bundleID:bundle,pid:app.processIdentifier,launchDate:launched)
+        return value.valid ? value:nil
+    }
+    func runningAppTargets() -> [LiveAppTarget] {
+        guard !isScreenshotFixture else {return []}
+        let targets=NSWorkspace.shared.runningApplications.compactMap { app -> LiveAppTarget? in
+            guard app.activationPolicy == .regular, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  let identity=liveIdentity(app) else {return nil}
+            return LiveAppTarget(identity:identity,application:app,name:app.localizedName ?? identity.bundleID)
+        }
+        let counts=Dictionary(grouping:targets,by:\.name).mapValues { $0.count }
+        return targets.map { target in
+            counts[target.name,default:0] > 1 ? LiveAppTarget(identity:target.identity,application:target.application,name:"\(target.name) (\(target.identity.pid))"):target
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    private func isTargetRunning(_ target:LiveAppTarget) -> Bool {
+        guard !isScreenshotFixture, !target.application.isTerminated else{return false}
+        // Apple recommends NSRunningApplication identity equality over PID.
+        // Match both that object and the exact launch identity.
+        let current=NSWorkspace.shared.runningApplications.filter { $0.isEqual(target.application) }.compactMap { liveIdentity($0) }
+        return target.identity.isRunning(in:current)
+    }
+    #if MELATONIN_SCREENSHOTS
+    func setFixtureAppSessionName(_ name:String?) {
+        guard isScreenshotFixture else{return}
+        appSessionName=name
+    }
+    #endif
+    func startUntilApp(_ app:LiveAppTarget) {
+        start(minutes:0,origin:.appOrDownload,app:app)
+    }
+    func start(minutes:Double?=nil, origin:Session.Origin = .manual, display:Bool?=nil, triggerID:UUID?=nil, app:LiveAppTarget?=nil) {
+        if let app, !isTargetRunning(app) { issue="app.not.running"; return }
         if let stop=guardReason() { issue=stop; return }
         if session != nil { end(suppress:false) }
         let isDisplay=display ?? keepDisplay, mins=minutes ?? duration
         guard assertions.start(display:isDisplay) else { issue="assertion.error"; return }
         let date=Date(); session=Session(started:date,end:mins>0 ? date.addingTimeInterval(mins*60) : nil,origin:origin,keepDisplay:isDisplay)
+        appSessionTarget=app;appSessionName=app?.name
         activeTriggerID=triggerID; issue=""; notify("notice.start")
     }
     func end(suppress:Bool=true) {
         if suppress, let id=activeTriggerID { suppressUntilClear.insert(id) }
-        activeTriggerID=nil
+        activeTriggerID=nil; appSessionTarget=nil; appSessionName=nil
         if let active=session { history.append(SessionRecord(active,at:Date())); history=Array(history.suffix(300)); notify("notice.end") }
         session=nil; assertions.stop()
     }
@@ -197,6 +243,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         if let until=pauseUntil, now>=until { resumeTriggers() }
         if session?.expired(at:now)==true {end()}
         guard !sleeping else {return}
+        if let target=appSessionTarget, !isTargetRunning(target) {end()}
         if now.timeIntervalSince(lastRuleCheck)>=5 {
             lastRuleCheck=now
             let reason=guardReason()

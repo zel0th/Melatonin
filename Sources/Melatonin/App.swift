@@ -94,6 +94,9 @@ struct Panel:View {
                 else { T("origin.manual").font(.caption).foregroundStyle(.secondary) }
             }
             if let s=model.session {
+                if let name=model.appSessionName {
+                    Label(fmt("app.session.active",name),systemImage:"app").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 DisclosureGroup(isExpanded:$showTimer) {
                     VStack(alignment:.leading,spacing:8) {
                         HStack {
@@ -143,6 +146,11 @@ struct Panel:View {
                     Button(L("start.until")){model.start(minutes:until.timeIntervalSinceNow/60)}.disabled(until<=model.now)
                 }.padding(.top,6)
             } label:{T("menu.other")}.accessibilityIdentifier("menu.start.other")
+            Menu(L("app.until.quit")) {
+                let targets=model.runningAppTargets()
+                if targets.isEmpty {T("app.none.running")}
+                else {ForEach(targets) {target in Button(target.name){model.startUntilApp(target)}}}
+            }.menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("menu.start.app")
             if disks.moduleEnabled {
                 Divider()
                 DisclosureGroup(isExpanded:$showDisks) {

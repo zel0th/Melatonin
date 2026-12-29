@@ -180,3 +180,8 @@
 "links.enable" = "Allow Melatonin links";
 "links.start" = "Allow links to start a session";
 "links.help" = "Off by default. When enabled, links can end or pause sessions, and send expiring signals to configured triggers. Starting a session directly requires the second switch. No disk operations or scripts are accepted from links.";
+
+"app.until.quit" = "Until an app quits";
+"app.none.running" = "No eligible apps running";
+"app.session.active" = "Until %@ quits";
+"app.not.running" = "The selected app is no longer running.";
