@@ -173,7 +173,7 @@ final class DiskService: @unchecked Sendable {
             return v.safe ? v : nil
         }
     }
-    func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date, mountGate: DiskWakeGate? = nil, ticket: UInt64? = nil) -> DiskChangeResult {
+    func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date, mountGate: DiskWakeGate? = nil, ticket: UInt64? = nil, unmountAllowed:(()->Bool)? = nil) -> DiskChangeResult {
         guard let session = DASessionCreate(kCFAllocatorDefault) else { return .skipped }
         DASessionSetDispatchQueue(session, callbacks)
         // The callback retains the session until it arrives, even if the bounded wait expires.
@@ -187,6 +187,7 @@ final class DiskService: @unchecked Sendable {
                       (self.path(item.da) != nil) == (change == .unmount) else { return nil }
                 let completion = Completion(session:session,disk:item.disk)
                 if change == .unmount {
+                    guard unmountAllowed?() ?? true else { neverDispatched=true;return nil }
                     let ctx = Unmanaged.passRetained(completion).toOpaque()
                     DADiskUnmount(item.disk,DADiskUnmountOptions(kDADiskUnmountOptionDefault),Self.completed,ctx)
                 } else {
@@ -226,19 +227,42 @@ enum MountedVolumeInventory {
 @MainActor public final class DiskController: ObservableObject {
     @Published public private(set) var volumes: [Volume] = []
     @Published public private(set) var mountedObservations: [MountedVolumeObservation] = []
+    @Published public private(set) var networkVolumes: [NetworkMountRecord] = []
+    @Published public private(set) var networkBusy = false
+    @Published public private(set) var networkUnknown: Set<String> = []
+    @Published public private(set) var networkFailed = false
+    @Published public private(set) var policies: [String:VolumeDisconnectPolicy] = [:]
+    @Published public var showSeparateIcon = true {didSet{save()}}
     public var displayOnlyVolumes: [MountedVolumeObservation] {
-        MountedVolumeObservation.displayOnly(mountedObservations, actionable: volumes)
+        let networkPaths=Set(networkVolumes.map(\.mountPath))
+        return MountedVolumeObservation.displayOnly(mountedObservations, actionable: volumes)
+            .filter{ !($0.network && networkPaths.contains($0.mountPath)) }
+    }
+    public var hasMountedVolumes:Bool { !volumes.isEmpty || !networkVolumes.isEmpty || !mountedObservations.isEmpty }
+    public var shouldShowSeparateIcon:Bool { moduleEnabled && showSeparateIcon && hasMountedVolumes }
+    public func policy(_ id:String)->VolumeDisconnectPolicy { policies[id] ?? .manual }
+    public func setPolicy(_ policy:VolumeDisconnectPolicy,for id:String) {
+        guard volumes.contains(where:{$0.id==id}) || networkVolumes.contains(where:{$0.id==id}) else{return}
+        policies[id]=policy
+        refreshDisplayPolicy()
+        save()
+    }
+    private func refreshDisplayPolicy() {
+        wakeGate.setDisplayPolicy(policies.values.contains{$0.applies(system:false)})
     }
     @Published public private(set) var pending: Set<String> = []
     @Published public private(set) var unknown: Set<String> = []
     @Published public private(set) var busy = false
     @Published public private(set) var failed: [String] = []
     @Published public private(set) var moduleEnabled = false
-    public var canDisable: Bool { !busy && pending.isEmpty && unknown.isEmpty }
+    public var canDisable: Bool { !busy && !networkBusy && pending.isEmpty && unknown.isEmpty && networkUnknown.isEmpty }
     public func enableModule(_ enabled: Bool) {
         guard enabled || canDisable else { return }
         moduleEnabled = enabled
-        if !enabled { automatic = false; cancelRemount(); mountedObservations = []; inventoryRequestedAgain = false }
+        if !enabled {
+            automatic = false; cancelRemount(); mountedObservations = []; networkVolumes=[]; inventoryRequestedAgain = false
+            _=disconnectEpoch.advance()
+        }
         save()
         if enabled { refresh() }
     }
@@ -250,6 +274,10 @@ enum MountedVolumeInventory {
     private let screenshotFixture:Bool
     private let worker = DispatchQueue(label: "com.zel0th.Melatonin.disks", qos: .userInitiated)
     private let inventoryWorker = DispatchQueue(label: "com.zel0th.Melatonin.volume-inventory", qos: .utility)
+    private let networkWorker = DispatchQueue(label:"com.zel0th.Melatonin.network-disconnect",qos:.utility)
+    private let disconnectEpoch=DisconnectEpoch()
+    private var networkSleepAcknowledgments:[()->Void]=[]
+    private var autoRemountIDs:Set<String>=[]
     private var inventoryRunning = false
     private var inventoryRequestedAgain = false
     private let service = DiskService()
@@ -273,8 +301,15 @@ enum MountedVolumeInventory {
         selected = Set(d.stringArray(forKey:"disk.selected") ?? [])
         unknown = Set(d.stringArray(forKey:"disk.unknown") ?? []).union(d.stringArray(forKey:"disk.pending") ?? [])
         pending = []
-        if !unknown.isEmpty { moduleEnabled = true }
-        wakeGate.setDisplayPolicy(onDisplaySleep)
+        networkUnknown=Set(d.stringArray(forKey:"disk.networkUnknown") ?? [])
+        showSeparateIcon=d.object(forKey:"disk.separateIcon") as? Bool ?? true
+        if let stored=d.dictionary(forKey:"disk.perVolumePolicies") as? [String:String] {
+            policies=stored.compactMapValues(VolumeDisconnectPolicy.init(rawValue:))
+        } else if automatic {
+            for id in selected {policies[id]=onDisplaySleep ? .systemOrDisplaySleep : .systemSleep}
+        }
+        if !unknown.isEmpty || !networkUnknown.isEmpty { moduleEnabled = true }
+        refreshDisplayPolicy()
         save()
     }
     private func save() {
@@ -283,12 +318,20 @@ enum MountedVolumeInventory {
         d.set(moduleEnabled,forKey:"disk.module");d.set(automatic,forKey:"disk.auto"); d.set(remount,forKey:"disk.remount")
         d.set(onDisplaySleep,forKey:"disk.onDisplaySleep"); d.set(delay,forKey:"disk.delay")
         d.set(Array(selected),forKey:"disk.selected");d.set(Array(pending),forKey:"disk.pending");d.set(Array(unknown),forKey:"disk.unknown")
+        d.set(Array(networkUnknown),forKey:"disk.networkUnknown");d.set(showSeparateIcon,forKey:"disk.separateIcon")
+        d.set(policies.mapValues(\.rawValue),forKey:"disk.perVolumePolicies")
     }
     private func refreshInventory() {
         guard !screenshotFixture, moduleEnabled else { return }
         if inventoryRunning { inventoryRequestedAgain = true; return }
         inventoryRunning = true
         inventoryWorker.async { [weak self] in
+            let snapshot=NetworkMountService.snapshot()
+            let network=(snapshot ?? []).filter{NetworkUnmountGate.unique(snapshot,expected:$0)}
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.moduleEnabled else{return}
+                if self.networkVolumes != network {self.networkVolumes=network}
+            }
             let result = MountedVolumeInventory.discover()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -308,6 +351,10 @@ enum MountedVolumeInventory {
         guard screenshotFixture else { return }
         mountedObservations = items
     }
+    public func setFixtureNetworkVolumes(_ items:[NetworkMountRecord]) {
+        guard screenshotFixture else{return}
+        networkVolumes=items
+    }
     public func refresh() {
         refreshInventory()
         guard !screenshotFixture, !refreshRunning, !busy else { return }
@@ -322,27 +369,80 @@ enum MountedVolumeInventory {
         wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
         wakeGate.invalidate()
     }
+    private func disconnectForSleep(system:Bool,finish:@escaping ()->Void = {}) {
+        guard moduleEnabled,!screenshotFixture else{finish();return}
+        let localIDs=Set(volumes.filter{policy($0.id).applies(system:system)}.map(\.id))
+        let remote=networkVolumes.filter{policy($0.id).applies(system:system)}
+        let epoch=disconnectEpoch
+        let ticket=epoch.advance()
+        let current={epoch.isCurrent(ticket)}
+        let group=DispatchGroup()
+        group.enter();group.enter()
+        if busy {sleepAcknowledgments.append{group.leave()}}
+        else {unmountLocal(localIDs,automaticEvent:true,allowed:current){group.leave()}}
+        if networkBusy {networkSleepAcknowledgments.append{group.leave()}}
+        else {disconnectNetwork(remote,allowed:current){group.leave()}}
+        group.notify(queue:.main){finish()}
+    }
     public func systemWillSleep(finish: @escaping () -> Void) {
         wakeGate.systemSleep(true)
         cancelRemount()
-        // Join a current disk operation, rather than queue a second concurrent one.
-        // SleepObserver independently acknowledges by its firm deadline.
-        if busy { sleepAcknowledgments.append(finish); return }
-        unmountSelected(whenSleeping:true,finish:finish)
+        disconnectForSleep(system:true,finish:finish)
     }
     public func systemDidWake() {
+        _=disconnectEpoch.advance()
         wakeGate.systemSleep(false)
         scheduleRemount()
     }
     public func displayDidSleep() {
         wakeGate.displaySleep(true)
-        guard onDisplaySleep else { return }
+        guard policies.values.contains(where:{$0.applies(system:false)}) else{return}
         cancelRemount()
-        unmountSelected(whenSleeping:true)
+        disconnectForSleep(system:false)
     }
     public func displayDidWake() {
+        _=disconnectEpoch.advance()
         wakeGate.displaySleep(false)
-        if onDisplaySleep { scheduleRemount() }
+        if policies.values.contains(where:{$0.applies(system:false)}) {scheduleRemount()}
+    }
+    public func disconnectLocal(_ id:String) {
+        guard volumes.contains(where:{$0.id==id}) else{return}
+        unmountLocal([id],automaticEvent:false)
+    }
+    public func disconnectNetwork(_ record:NetworkMountRecord) {
+        guard networkVolumes.contains(record) else{return}
+        disconnectNetwork([record])
+    }
+    private func disconnectNetwork(_ records:[NetworkMountRecord],allowed:@escaping ()->Bool={true},finish:@escaping ()->Void={}) {
+        guard moduleEnabled,!screenshotFixture,!networkBusy else{finish();return}
+        let targets=records.filter{networkVolumes.contains($0) && !networkUnknown.contains($0.policyID)}
+        guard !targets.isEmpty else{finish();return}
+        networkBusy=true;networkFailed=false
+        networkUnknown.formUnion(targets.map(\.policyID));save()
+        let deadline=Date().addingTimeInterval(18)
+        networkWorker.async{[weak self] in
+            for record in targets {
+                let result = Date()<deadline && allowed() ? NetworkMountService.disconnect(record,deadline:deadline,mayDispatch:allowed) : .skipped
+                DispatchQueue.main.async{[weak self] in
+                    guard let self else{return}
+                    if result != .unknown {self.networkUnknown.remove(record.policyID)}
+                    if result != .verified {self.networkFailed=true}
+                    self.save()
+                }
+            }
+            DispatchQueue.main.async{[weak self] in
+                guard let self else{finish();return}
+                self.networkBusy=false;self.refreshInventory()
+                let acknowledgments=self.networkSleepAcknowledgments
+                self.networkSleepAcknowledgments.removeAll()
+                acknowledgments.forEach{$0()}
+                finish()
+            }
+        }
+    }
+    public func acknowledgeNetwork(_ id:String) {
+        guard !networkBusy else{return}
+        networkUnknown.remove(id);save()
     }
     private func operationFinished() {
         busy = false
@@ -352,9 +452,14 @@ enum MountedVolumeInventory {
         if remountDeferred { scheduleRemount() }
     }
     public func unmountSelected(whenSleeping: Bool = false, finish: @escaping () -> Void = {}) {
+        if whenSleeping {disconnectForSleep(system:true,finish:finish);return}
+        unmountLocal(selected,automaticEvent:false,finish:finish)
+    }
+    private func unmountLocal(_ candidates:Set<String>,automaticEvent:Bool,
+                              allowed:@escaping ()->Bool={true},finish:@escaping ()->Void={}) {
         cancelRemount()
-        if screenshotFixture || !moduleEnabled || (whenSleeping && !automatic) || busy || selected.isEmpty { finish(); return }
-        let ids = selected.subtracting(unknown).subtracting(pending)
+        if screenshotFixture || !moduleEnabled || busy || candidates.isEmpty {finish();return}
+        let ids = candidates.intersection(Set(volumes.map(\.id))).subtracting(unknown).subtracting(pending)
         guard !ids.isEmpty else { finish(); return }
         busy = true; failed = []
         let service = service, deadline = Date().addingTimeInterval(18)
@@ -362,11 +467,13 @@ enum MountedVolumeInventory {
         unknown.formUnion(ids);save()
         worker.async { [weak self] in
             for id in ids.sorted() {
-                let result = Date() >= deadline ? DiskChangeResult.skipped : service.change(id,operation:.unmount,deadline:deadline)
+                let result = Date() >= deadline || !allowed() ? DiskChangeResult.skipped : service.change(id,operation:.unmount,deadline:deadline,unmountAllowed:allowed)
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch result {
-                    case .verified(let receipt): self.receipts[id]=receipt;self.pending.insert(id);self.unknown.remove(id)
+                    case .verified(let receipt):
+                        self.receipts[id]=receipt;self.pending.insert(id);self.unknown.remove(id)
+                        if automaticEvent {self.autoRemountIDs.insert(id)}
                     case .skipped:self.unknown.remove(id);self.failed.append(id)
                     case .unknown:self.failed.append(id)
                     }
@@ -383,18 +490,19 @@ enum MountedVolumeInventory {
         wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
         guard moduleEnabled, remount, let ticket = wakeGate.ticket() else { return }
         if busy { remountDeferred = true; return }
-        guard !pending.intersection(selected).subtracting(unknown).isEmpty else { return }
+        guard !pending.intersection(autoRemountIDs).subtracting(unknown).isEmpty else { return }
         let ns = UInt64(min(60,max(1,delay))*1_000_000_000)
         wakeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: ns)
             guard !Task.isCancelled, let self = self, self.remount, self.wakeGate.ticket() == ticket else { return }
             if self.busy { self.remountDeferred = true; return }
-            self.mountPending()
+            self.mountPending(ids:self.autoRemountIDs)
         }
     }
-    public func mountPending() {
-        guard !screenshotFixture, moduleEnabled, !busy, let ticket = wakeGate.ticket() else { return }
-        let ids = pending.intersection(selected).subtracting(unknown)
+    public func mountPending(){mountPending(ids:pending)}
+    private func mountPending(ids requested:Set<String>) {
+        guard !screenshotFixture, moduleEnabled, !busy, let ticket = wakeGate.ticket() else{return}
+        let ids=pending.intersection(requested).subtracting(unknown)
         guard !ids.isEmpty else { return }
         wakeTask?.cancel(); wakeTask = nil; remountDeferred = false
         busy = true; failed = []
@@ -410,7 +518,7 @@ enum MountedVolumeInventory {
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch result {
-                    case .verified: self.receipts.removeValue(forKey:id);self.pending.remove(id);self.unknown.remove(id)
+                    case .verified: self.receipts.removeValue(forKey:id);self.pending.remove(id);self.unknown.remove(id);self.autoRemountIDs.remove(id)
                     case .skipped: self.unknown.remove(id);self.failed.append(id)
                     case .unknown: self.failed.append(id)
                     }
@@ -420,5 +528,5 @@ enum MountedVolumeInventory {
             DispatchQueue.main.async { self?.operationFinished() }
         }
     }
-    public func forgetPending(_ id: String) { guard !busy else {return}; pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id); save() }
+    public func forgetPending(_ id: String) { guard !busy else {return}; pending.remove(id);unknown.remove(id);receipts.removeValue(forKey:id);autoRemountIDs.remove(id); save() }
 }

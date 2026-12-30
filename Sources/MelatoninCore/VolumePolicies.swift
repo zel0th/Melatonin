@@ -82,3 +82,11 @@ public enum BootableDataVolumePolicy {
         return true
     }
 }
+
+public final class DisconnectEpoch: @unchecked Sendable {
+    private let lock=NSLock()
+    private var generation:UInt64=0
+    public init(){}
+    public func advance()->UInt64 {lock.lock();defer{lock.unlock()};generation &+= 1;return generation}
+    public func isCurrent(_ ticket:UInt64)->Bool {lock.lock();defer{lock.unlock()};return generation==ticket}
+}

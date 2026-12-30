@@ -125,7 +125,9 @@ public struct MountedVolumeObservation: Identifiable, Equatable, Sendable {
     public let network: Bool
     public var id: String { mountPath }
     public init?(mountPath: String, name: String, local: Bool?, internalVolume: Bool?, removable: Bool?, ejectable: Bool?) {
-        guard mountPath.hasPrefix("/"), mountPath != "/",
+        let prefix="/Volumes/"
+        guard mountPath.hasPrefix(prefix), !mountPath.dropFirst(prefix.count).isEmpty,
+              !mountPath.dropFirst(prefix.count).contains("/"),
               local == false || internalVolume == false || removable == true || ejectable == true else { return nil }
         self.mountPath = mountPath
         self.name = name.isEmpty ? (mountPath as NSString).lastPathComponent : name
