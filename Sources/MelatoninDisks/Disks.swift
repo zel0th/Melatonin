@@ -162,7 +162,8 @@ final class DiskService: @unchecked Sendable {
               let again = description(one.disk), identity(one.disk,again) == one.identity else { return nil }
         return [IdentifiedVolume(identity:one.identity,volume:volume(d,da:again,id:one.identity,deadline:deadline))]
     }
-    func discover() -> [Volume] {
+    func discover() -> [Volume] { discoverIdentified().map(\.volume) }
+    func discoverIdentified() -> [IdentifiedVolume] {
         guard let session = DASessionCreate(kCFAllocatorDefault), let all = attached(session) else { return [] }
         let byUUID = Dictionary(grouping: all, by: { $0.identity.uuid })
         return all.compactMap { one in
@@ -170,7 +171,7 @@ final class DiskService: @unchecked Sendable {
                   let d = info(one.identity.bsd), let again = description(one.disk),
                   identity(one.disk,again) == one.identity else { return nil }
             let v = volume(d, da:again, id:one.identity)
-            return v.safe ? v : nil
+            return v.safe ? IdentifiedVolume(identity:one.identity,volume:v) : nil
         }
     }
     func change(_ uuid: String, operation: DiskChange, expected: MediaIdentity? = nil, deadline: Date, mountGate: DiskWakeGate? = nil, ticket: UInt64? = nil, unmountAllowed:(()->Bool)? = nil) -> DiskChangeResult {
@@ -226,6 +227,7 @@ enum MountedVolumeInventory {
 }
 @MainActor public final class DiskController: ObservableObject {
     @Published public private(set) var volumes: [Volume] = []
+    private var visibleIdentities:[String:MediaIdentity]=[:]
     @Published public private(set) var mountedObservations: [MountedVolumeObservation] = []
     @Published public private(set) var networkVolumes: [NetworkMountRecord] = []
     @Published public private(set) var networkBusy = false
@@ -244,6 +246,7 @@ enum MountedVolumeInventory {
     public func setPolicy(_ policy:VolumeDisconnectPolicy,for id:String) {
         guard volumes.contains(where:{$0.id==id}) || networkVolumes.contains(where:{$0.id==id}) else{return}
         policies[id]=policy
+        _=disconnectEpoch.advance()
         refreshDisplayPolicy()
         save()
     }
@@ -326,7 +329,8 @@ enum MountedVolumeInventory {
         if inventoryRunning { inventoryRequestedAgain = true; return }
         inventoryRunning = true
         inventoryWorker.async { [weak self] in
-            let snapshot=NetworkMountService.snapshot()
+            let snapshot:[NetworkMountRecord]?
+            if #available(macOS 16.0, *) {snapshot=NetworkMountService.snapshot()} else{snapshot=nil}
             let network=(snapshot ?? []).filter{NetworkUnmountGate.unique(snapshot,expected:$0)}
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.moduleEnabled else{return}
@@ -351,6 +355,10 @@ enum MountedVolumeInventory {
         guard screenshotFixture else { return }
         mountedObservations = items
     }
+    public func setFixtureLocalVolumes(_ items:[Volume]) {
+        guard screenshotFixture else{return}
+        volumes=items
+    }
     public func setFixtureNetworkVolumes(_ items:[NetworkMountRecord]) {
         guard screenshotFixture else{return}
         networkVolumes=items
@@ -361,8 +369,14 @@ enum MountedVolumeInventory {
         refreshRunning = true
         let service = service
         worker.async { [weak self] in
-            let result = service.discover()
-            DispatchQueue.main.async { self?.volumes = result; self?.refreshRunning = false }
+            let result = service.discoverIdentified()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else{return}
+                self.visibleIdentities=Dictionary(uniqueKeysWithValues:result.map{($0.volume.id,$0.identity)})
+                let values=result.map(\.volume)
+                if self.volumes != values {self.volumes=values}
+                self.refreshRunning=false
+            }
         }
     }
     private func cancelRemount() {
@@ -374,7 +388,7 @@ enum MountedVolumeInventory {
         let localIDs=Set(volumes.filter{policy($0.id).applies(system:system)}.map(\.id))
         let remote=networkVolumes.filter{policy($0.id).applies(system:system)}
         let epoch=disconnectEpoch
-        let ticket=epoch.advance()
+        let ticket=epoch.ticket()
         let current={epoch.isCurrent(ticket)}
         let group=DispatchGroup()
         group.enter();group.enter()
@@ -462,12 +476,16 @@ enum MountedVolumeInventory {
         let ids = candidates.intersection(Set(volumes.map(\.id))).subtracting(unknown).subtracting(pending)
         guard !ids.isEmpty else { finish(); return }
         busy = true; failed = []
-        let service = service, deadline = Date().addingTimeInterval(18)
+        let service = service, deadline = Date().addingTimeInterval(18), identities=visibleIdentities
         // Journal every attempted UUID before dispatch, so a crash/forced sleep cannot falsely imply no change.
         unknown.formUnion(ids);save()
         worker.async { [weak self] in
             for id in ids.sorted() {
-                let result = Date() >= deadline || !allowed() ? DiskChangeResult.skipped : service.change(id,operation:.unmount,deadline:deadline,unmountAllowed:allowed)
+                let result:DiskChangeResult
+                if Date()>=deadline || !allowed() {result = .skipped}
+                else if let identity=identities[id] {
+                    result=service.change(id,operation:.unmount,expected:identity,deadline:deadline,unmountAllowed:allowed)
+                }else{result = .skipped}
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch result {

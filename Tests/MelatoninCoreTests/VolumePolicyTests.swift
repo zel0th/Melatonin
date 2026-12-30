@@ -62,3 +62,14 @@ extension VolumePolicyTests {
         XCTAssertFalse(allowed("exfat","disk7",true,true,true,["disk0","disk7"]))
     }
 }
+
+extension VolumePolicyTests {
+    func testWakeOrPolicyChangeInvalidatesPendingDisconnect() {
+        let epoch=DisconnectEpoch()
+        let old=epoch.ticket()
+        XCTAssertTrue(epoch.isCurrent(old))
+        _=epoch.advance()
+        XCTAssertFalse(epoch.isCurrent(old))
+        XCTAssertTrue(epoch.isCurrent(epoch.ticket()))
+    }
+}

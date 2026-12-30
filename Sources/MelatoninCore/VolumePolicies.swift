@@ -88,5 +88,6 @@ public final class DisconnectEpoch: @unchecked Sendable {
     private var generation:UInt64=0
     public init(){}
     public func advance()->UInt64 {lock.lock();defer{lock.unlock()};generation &+= 1;return generation}
+    public func ticket()->UInt64 {lock.lock();defer{lock.unlock()};return generation}
     public func isCurrent(_ ticket:UInt64)->Bool {lock.lock();defer{lock.unlock()};return generation==ticket}
 }

@@ -69,7 +69,7 @@
 "disk.display" = "Also unmount when screen sleeps";
 "disk.remount" = "Remount on wake";
 "disk.delay" = "Wake delay";
-"disk.safety" = "Only explicitly selected external local volumes. No forced unmount, no internal or system volumes. If a volume is busy, leave it connected. Automatic actions are best effort; Use macOS to eject the entire physical drive before unplugging; one unmounted volume is insufficient.";
+"disk.safety" = "Only explicitly chosen, verified volumes. Never force unmount or operate on a whole drive or system volume. Busy volumes remain connected. Use Finder to eject the physical drive before unplugging.";
 "disk.policy" = "Sleep and wake";
 "disk.none" = "No mounted external or network volume found.";
 "disk.network.observe" = "Network — display only";
@@ -190,3 +190,16 @@
 
 "menu.expanded" = "Expanded";
 "menu.collapsed" = "Collapsed";
+
+"disk.separateIcon" = "Separate drive icon in menu bar";
+"disk.disconnect" = "Disconnect volume";
+"disk.disconnect.one" = "Disconnect %@";
+"disk.disconnect.policy" = "Disconnect policy";
+"disk.policy.manual" = "Manual only";
+"disk.policy.system" = "On system sleep";
+"disk.policy.display" = "On display sleep";
+"disk.policy.both" = "On either sleep";
+"disk.batch.select" = "Include in the manual local-volume batch";
+"disk.remount.local" = "Remount local volumes on wake";
+"disk.network.policy.help" = "SMB shares may be disconnected by policy; reconnect through Finder. New volumes default to manual.";
+"disk.network.unknown" = "Network disconnect outcome unknown. Check the actual state in Finder; automatic retries are blocked until acknowledged.";

@@ -18,6 +18,46 @@ private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some Vie
     }.font(.caption)
 }
 
+@MainActor private struct DiskStatusScene:Scene {
+    @ObservedObject var disks:DiskController
+    var body:some Scene {
+        MenuBarExtra(L("disks"),systemImage:"externaldrive",isInserted:Binding(
+            get:{disks.shouldShowSeparateIcon},
+            set:{if !$0 && disks.shouldShowSeparateIcon {disks.showSeparateIcon=false}})) {
+            DiskStatusMenu(disks:disks)
+        }.menuBarExtraStyle(.menu)
+    }
+}
+@MainActor struct DiskStatusMenu:View {
+    @ObservedObject var disks:DiskController
+    var body:some View {
+        ForEach(disks.volumes){volume in
+            Button {disks.disconnectLocal(volume.id)} label:{Label(fmt("disk.disconnect.one",volume.name),systemImage:"eject")}
+                .disabled(disks.busy || disks.unknown.contains(volume.id))
+        }
+        ForEach(disks.networkVolumes){volume in
+            Button {disks.disconnectNetwork(volume)} label:{Label(fmt("disk.disconnect.one",volume.name),systemImage:"network")}
+                .disabled(disks.networkBusy || disks.networkUnknown.contains(volume.id))
+        }
+        ForEach(disks.displayOnlyVolumes){volume in
+            Button {} label:{Text(verbatim:volume.name+" · "+L(volume.network ? "disk.network.observe" : "disk.protected.observe"))}.disabled(true)
+        }
+        if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none")}
+        Divider()
+        Button(L("refresh")){disks.refresh()}
+        if !disks.pending.isEmpty {Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy)}
+        if disks.networkFailed || !disks.failed.isEmpty {T("disk.error")}
+        if !disks.networkUnknown.isEmpty || !disks.unknown.isEmpty {T("disk.unknown")}
+    }
+}
+@MainActor private func diskPolicyPicker(_ id:String,disks:DiskController) -> some View {
+    Picker(L("disk.disconnect.policy"),selection:Binding(get:{disks.policy(id)},set:{disks.setPolicy($0,for:id)})){
+        T("disk.policy.manual").tag(VolumeDisconnectPolicy.manual)
+        T("disk.policy.system").tag(VolumeDisconnectPolicy.systemSleep)
+        T("disk.policy.display").tag(VolumeDisconnectPolicy.displaySleep)
+        T("disk.policy.both").tag(VolumeDisconnectPolicy.systemOrDisplaySleep)
+    }.labelsHidden().frame(maxWidth:220)
+}
 #if !MELATONIN_SCREENSHOTS
 @MainActor final class AutomationDelegate:NSObject,NSApplicationDelegate {
     static weak var model:Model?
@@ -40,6 +80,7 @@ private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some Vie
                 if model.showTime,let left=model.session?.remaining(at:model.now) { Text(model.shortTime ? compactTime(left) : time(left)).monospacedDigit() }
             }.accessibilityLabel(model.session==nil ? L("idle") : L("active"))
         }.menuBarExtraStyle(.window)
+        DiskStatusScene(disks:model.disks)
         Window(L("settings"),id:"settings") {
             SettingsScreen(model:model).environmentObject(model.disks)
                 .frame(minWidth:680,minHeight:460)
@@ -252,11 +293,14 @@ private struct MenuHeaderHeight:PreferenceKey {
                         Divider()
                         expandable($disclosure.disks,id:"menu.disks") {Label(L("disks"),systemImage:"externaldrive")} content: {
                             VStack(alignment:.leading,spacing:7) {
-                                if disks.volumes.isEmpty && disks.displayOnlyVolumes.isEmpty {
+                                if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {
                                     T("disk.none").font(.caption).foregroundStyle(.secondary)
                                 }
                                 ForEach(disks.volumes) { v in
                                     Label(v.name, systemImage:"externaldrive").font(.caption)
+                                }
+                                ForEach(disks.networkVolumes) { v in
+                                    Label(v.name,systemImage:"network").font(.caption)
                                 }
                                 ForEach(disks.displayOnlyVolumes) { v in
                                     displayOnlyVolumeRow(v)
@@ -431,16 +475,43 @@ struct SettingsScreen:View {
             Button {var r=Trigger();r.name=L("new.trigger");model.triggers.append(r)} label:{Label(L("new.trigger"),systemImage:"plus")}
         case .disks:
             Section {
-                Toggle(L("disk.auto"),isOn:$disks.automatic)
-                Toggle(L("disk.display"),isOn:$disks.onDisplaySleep).disabled(!disks.automatic)
-                Toggle(L("disk.remount"),isOn:$disks.remount)
+                Toggle(L("disk.separateIcon"),isOn:$disks.showSeparateIcon)
+                Toggle(L("disk.remount.local"),isOn:$disks.remount)
                 HStack{T("disk.delay");Spacer();Stepper("\(Int(disks.delay)) "+L("sec"),value:$disks.delay,in:1...60)}
                 T("disk.safety").foregroundStyle(.secondary).font(.caption)
             } header:{T("disk.policy")}
             Section {
-                if disks.volumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
-                ForEach(disks.volumes) {v in Toggle(v.name,isOn:Binding(get:{disks.selected.contains(v.id)},set:{ if $0 {disks.selected.insert(v.id)} else {disks.selected.remove(v.id)} })).help(v.id)}
+                if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
+                ForEach(disks.volumes) {v in
+                    HStack {
+                        Toggle(isOn:Binding(get:{disks.selected.contains(v.id)},set:{if $0 {disks.selected.insert(v.id)} else {disks.selected.remove(v.id)}})) {
+                            Label(v.name,systemImage:"externaldrive")
+                        }.help(L("disk.batch.select"))
+                        Spacer()
+                        diskPolicyPicker(v.id,disks:disks)
+                        Button {disks.disconnectLocal(v.id)} label:{Image(systemName:"eject")}
+                            .help(L("disk.disconnect")).disabled(disks.busy || disks.unknown.contains(v.id))
+                    }
+                }
+                ForEach(disks.networkVolumes) {v in
+                    HStack {
+                        Label(v.name,systemImage:"network")
+                        Spacer()
+                        diskPolicyPicker(v.id,disks:disks)
+                        Button {disks.disconnectNetwork(v)} label:{Image(systemName:"eject")}
+                            .help(L("disk.disconnect")).disabled(disks.networkBusy || disks.networkUnknown.contains(v.id))
+                    }
+                }
                 ForEach(disks.displayOnlyVolumes) {v in displayOnlyVolumeRow(v)}
+                T("disk.network.policy.help").foregroundStyle(.secondary).font(.caption)
+                if disks.networkBusy {ProgressView().controlSize(.small)}
+                if disks.networkFailed {T("disk.error").foregroundStyle(.orange)}
+                if !disks.networkUnknown.isEmpty {
+                    T("disk.network.unknown").foregroundStyle(.orange)
+                    Button(L("disk.acknowledge")) {
+                        for id in Array(disks.networkUnknown) {disks.acknowledgeNetwork(id)}
+                    }.disabled(disks.networkBusy)
+                }
                 Button(L("refresh")){disks.refresh()}.disabled(disks.busy)
                 if !disks.unknown.isEmpty {
                     T("disk.unknown").foregroundStyle(.orange).font(.caption)

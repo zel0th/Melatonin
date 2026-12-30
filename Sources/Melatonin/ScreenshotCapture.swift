@@ -141,6 +141,18 @@ import Darwin
         try await shot(Panel(model:model,disclosure:inventoryDisclosure).environmentObject(model.disks), name:"menu-disk-inventory",size:NSSize(width:310,height:440),title:"Melatonin",directory:dir,menu:true)
         try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),name:"disk-inventory-settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         model.disks.setFixtureMountedObservations([])
+        let exampleUSB=Volume(id:"12345678-1234-1234-1234-123456789abc",name:"Example USB",mountPath:"/Volumes/Example USB",external:true,physical:true,local:true,protected:false)
+        let exampleNAS=NetworkMountRecord(policyID:"network:"+String(repeating:"a",count:64),mountPath:"/Volumes/Example NAS",fileSystem:"smbfs",owner:501,fsid0:1,fsid1:2)!
+        model.disks.setFixtureLocalVolumes([exampleUSB])
+        model.disks.setFixtureNetworkVolumes([exampleNAS])
+        model.disks.setPolicy(.systemSleep,for:exampleUSB.id)
+        model.disks.setPolicy(.displaySleep,for:exampleNAS.id)
+        guard model.disks.shouldShowSeparateIcon,model.disks.policy(exampleUSB.id) == .systemSleep,model.disks.policy(exampleNAS.id) == .displaySleep else {throw CaptureError.menuGeometry("volume policy fixture")}
+        try await shot(VStack(alignment:.leading,spacing:10){DiskStatusMenu(disks:model.disks)}.padding(14),name:"disk-status-menu",size:NSSize(width:310,height:260),title:"Melatonin",directory:dir,menu:true)
+        try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),name:"disk-policies-settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
+        model.disks.setFixtureLocalVolumes([])
+        model.disks.setFixtureNetworkVolumes([])
+        guard !model.disks.shouldShowSeparateIcon else {throw CaptureError.menuGeometry("disk status icon should be hidden when no volumes")}
         try await shot(SettingsScreen(model:model,initialSection:.extensions).environmentObject(model.disks).background(SettingsWindowBridge()),name:"extensions",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.statistics).environmentObject(model.disks).background(SettingsWindowBridge()),name:"statistics",size:NSSize(width:1000,height:900),title:L("settings"),directory:dir)
     }
