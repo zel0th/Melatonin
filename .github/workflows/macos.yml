@@ -1,4 +1,4 @@
-name: Melatonin 0.1.7 per-volume disconnect and status icon QA
+name: Melatonin 0.1.7 native volume-policy and disk-icon verification
 on:
   push:
     branches: [main, codex/volume-policies-0.1.7]
