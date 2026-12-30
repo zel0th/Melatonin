@@ -71,7 +71,9 @@
 "disk.delay" = "Wake delay";
 "disk.safety" = "Only explicitly selected external local volumes. No forced unmount, no internal or system volumes. If a volume is busy, leave it connected. Automatic actions are best effort; Use macOS to eject the entire physical drive before unplugging; one unmounted volume is insufficient.";
 "disk.policy" = "Sleep and wake";
-"disk.none" = "No supported external local volume found.";
+"disk.none" = "No mounted external or network volume found.";
+"disk.network.observe" = "Network — display only";
+"disk.protected.observe" = "Protected or unsupported — display only";
 "refresh" = "Refresh";
 "disk.pending" = "Volumes waiting for remount";
 "forget" = "Forget";

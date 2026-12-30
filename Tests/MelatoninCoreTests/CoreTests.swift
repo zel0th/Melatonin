@@ -155,3 +155,21 @@ extension CoreTests {
         XCTAssertFalse(gate.dispatchIfCurrent(next) { XCTFail("stale dispatch") })
     }
 }
+
+extension CoreTests {
+    func testMountedInventorySeparatesDisplayFromOperationIdentity() throws {
+        let usb = try XCTUnwrap(MountedVolumeObservation(mountPath:"/Volumes/USB", name:"USB", local:true, internalVolume:false, removable:true, ejectable:true))
+        let nas = try XCTUnwrap(MountedVolumeObservation(mountPath:"/Volumes/NAS", name:"NAS", local:false, internalVolume:nil, removable:false, ejectable:false))
+        XCTAssertNil(MountedVolumeObservation(mountPath:"/",name:"Startup",local:true,internalVolume:true,removable:false,ejectable:false))
+        XCTAssertNil(MountedVolumeObservation(mountPath:"/System/Volumes/Data",name:"Data",local:true,internalVolume:true,removable:false,ejectable:false))
+        XCTAssertTrue(nas.network); XCTAssertFalse(usb.network)
+        let id = UUID().uuidString
+        let protected = Volume(id:id,name:"USB",mountPath:usb.mountPath,external:true,physical:true,local:true,protected:true)
+        XCTAssertFalse(protected.safe)
+        XCTAssertEqual(Set(MountedVolumeObservation.displayOnly([usb,nas,nas],actionable:[protected]).map(\.id)),Set([usb.id,nas.id]))
+        XCTAssertTrue(DiskPolicy.unmountCandidates([protected],selected:[protected.id]).isEmpty)
+        let safe = Volume(id:id,name:"USB",mountPath:usb.mountPath,external:true,physical:true,local:true,protected:false)
+        XCTAssertEqual(MountedVolumeObservation.displayOnly([usb,nas],actionable:[safe]),[nas])
+        XCTAssertTrue(DiskPolicy.unmountCandidates([safe],selected:[usb.id,nas.id]).isEmpty)
+    }
+}

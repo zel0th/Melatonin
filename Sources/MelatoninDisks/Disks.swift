@@ -174,8 +174,28 @@ final class DiskService: @unchecked Sendable {
         return neverDispatched ? .skipped : result
     }
 }
+/// Independent inventory: a slow/unavailable NAS must never delay the serial
+/// disk-operation worker. Only mounted-volume metadata; never enumerate files,
+/// request credentials, mount, unmount or write to a volume here.
+enum MountedVolumeInventory {
+    static func discover() -> [MountedVolumeObservation] {
+        let keys: [URLResourceKey] = [.volumeIsLocalKey, .volumeIsInternalKey, .volumeIsRemovableKey, .volumeIsEjectableKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: []) ?? []
+        let requested = Set(keys)
+        return urls.compactMap { url -> MountedVolumeObservation? in
+            guard let values = try? url.resourceValues(forKeys: requested) else { return nil }
+            return MountedVolumeObservation(mountPath: url.path, name: url.lastPathComponent,
+                local: values.volumeIsLocal, internalVolume: values.volumeIsInternal,
+                removable: values.volumeIsRemovable, ejectable: values.volumeIsEjectable)
+        }.sorted { $0.mountPath < $1.mountPath }
+    }
+}
 @MainActor public final class DiskController: ObservableObject {
     @Published public private(set) var volumes: [Volume] = []
+    @Published public private(set) var mountedObservations: [MountedVolumeObservation] = []
+    public var displayOnlyVolumes: [MountedVolumeObservation] {
+        MountedVolumeObservation.displayOnly(mountedObservations, actionable: volumes)
+    }
     @Published public private(set) var pending: Set<String> = []
     @Published public private(set) var unknown: Set<String> = []
     @Published public private(set) var busy = false
@@ -185,7 +205,7 @@ final class DiskService: @unchecked Sendable {
     public func enableModule(_ enabled: Bool) {
         guard enabled || canDisable else { return }
         moduleEnabled = enabled
-        if !enabled { automatic = false; cancelRemount() }
+        if !enabled { automatic = false; cancelRemount(); mountedObservations = []; inventoryRequestedAgain = false }
         save()
         if enabled { refresh() }
     }
@@ -196,6 +216,9 @@ final class DiskService: @unchecked Sendable {
     @Published public var selected: Set<String> = [] { didSet { save() } }
     private let screenshotFixture:Bool
     private let worker = DispatchQueue(label: "com.zel0th.Melatonin.disks", qos: .userInitiated)
+    private let inventoryWorker = DispatchQueue(label: "com.zel0th.Melatonin.volume-inventory", qos: .utility)
+    private var inventoryRunning = false
+    private var inventoryRequestedAgain = false
     private let service = DiskService()
     private var wakeTask: Task<Void,Never>?
     private let wakeGate = DiskWakeGate()
@@ -228,7 +251,32 @@ final class DiskService: @unchecked Sendable {
         d.set(onDisplaySleep,forKey:"disk.onDisplaySleep"); d.set(delay,forKey:"disk.delay")
         d.set(Array(selected),forKey:"disk.selected");d.set(Array(pending),forKey:"disk.pending");d.set(Array(unknown),forKey:"disk.unknown")
     }
+    private func refreshInventory() {
+        guard !screenshotFixture, moduleEnabled else { return }
+        if inventoryRunning { inventoryRequestedAgain = true; return }
+        inventoryRunning = true
+        inventoryWorker.async { [weak self] in
+            let result = MountedVolumeInventory.discover()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.inventoryRunning = false
+                if self.moduleEnabled && self.mountedObservations != result {
+                    self.mountedObservations = result
+                }
+                if self.inventoryRequestedAgain {
+                    self.inventoryRequestedAgain = false
+                    self.refreshInventory()
+                }
+            }
+        }
+    }
+    // Only the disposable documentation harness may seed synthetic data.
+    public func setFixtureMountedObservations(_ items: [MountedVolumeObservation]) {
+        guard screenshotFixture else { return }
+        mountedObservations = items
+    }
     public func refresh() {
+        refreshInventory()
         guard !screenshotFixture, !refreshRunning, !busy else { return }
         refreshRunning = true
         let service = service

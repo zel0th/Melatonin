@@ -1,7 +1,7 @@
-name: Melatonin 0.1.5 sticky host and full-row disclosure QA
+name: Melatonin 0.1.6 mounted volume inventory QA
 on:
   push:
-    branches: [main, codex/menu-height-0.1.5]
+    branches: [main, codex/volume-inventory-0.1.6]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -36,9 +36,9 @@ jobs:
         run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: melatonin-preview-0.1.5
+          name: melatonin-preview-0.1.6
           path: |
-            dist/Melatonin-0.1.5-macOS-arm64.zip
+            dist/Melatonin-0.1.6-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
@@ -51,16 +51,4 @@ jobs:
           name: melatonin-readme-screenshots
           path: dist/readme-screenshots
           if-no-files-found: error
-          retention-days: 7
-      - name: Optional actual MenuBarExtra compositor baseline and candidate
-        continue-on-error: true
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: bash scripts/menu-compositor-qa.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        if: always()
-        with:
-          name: melatonin-menu-compositor-qa
-          path: dist/menu-compositor-qa
-          if-no-files-found: warn
           retention-days: 7

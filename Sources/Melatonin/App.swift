@@ -6,6 +6,17 @@ import MelatoninDisks
 func L(_ key:String)->String { Bundle.main.localizedString(forKey:key,value:key,table:nil) }
 func T(_ key:String)->Text { Text(verbatim:L(key)) }
 func fmt(_ key:String,_ args:CVarArg...)->String { String(format:L(key),arguments:args) }
+private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some View {
+    HStack(alignment:.firstTextBaseline,spacing:6) {
+        Image(systemName:volume.network ? "network" : "externaldrive")
+        VStack(alignment:.leading,spacing:2) {
+            Text(verbatim:volume.name).lineLimit(1)
+            Text(verbatim:L(volume.network ? "disk.network.observe" : "disk.protected.observe"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer(minLength:0)
+    }.font(.caption)
+}
 
 #if !MELATONIN_SCREENSHOTS
 @MainActor final class AutomationDelegate:NSObject,NSApplicationDelegate {
@@ -241,6 +252,16 @@ private struct MenuHeaderHeight:PreferenceKey {
                         Divider()
                         expandable($disclosure.disks,id:"menu.disks") {Label(L("disks"),systemImage:"externaldrive")} content: {
                             VStack(alignment:.leading,spacing:7) {
+                                if disks.volumes.isEmpty && disks.displayOnlyVolumes.isEmpty {
+                                    T("disk.none").font(.caption).foregroundStyle(.secondary)
+                                }
+                                ForEach(disks.volumes) { v in
+                                    Label(v.name, systemImage:"externaldrive").font(.caption)
+                                }
+                                ForEach(disks.displayOnlyVolumes) { v in
+                                    displayOnlyVolumeRow(v)
+                                }
+                                Button(L("refresh")){disks.refresh()}
                                 Button(L("disk.unmount")){confirmUnmount=true}.disabled(disks.busy || disks.selected.isEmpty)
                                 Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
                                 if disks.busy {ProgressView().controlSize(.small)}
@@ -417,8 +438,9 @@ struct SettingsScreen:View {
                 T("disk.safety").foregroundStyle(.secondary).font(.caption)
             } header:{T("disk.policy")}
             Section {
-                if disks.volumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
+                if disks.volumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
                 ForEach(disks.volumes) {v in Toggle(v.name,isOn:Binding(get:{disks.selected.contains(v.id)},set:{ if $0 {disks.selected.insert(v.id)} else {disks.selected.remove(v.id)} })).help(v.id)}
+                ForEach(disks.displayOnlyVolumes) {v in displayOnlyVolumeRow(v)}
                 Button(L("refresh")){disks.refresh()}.disabled(disks.busy)
                 if !disks.unknown.isEmpty {
                     T("disk.unknown").foregroundStyle(.orange).font(.caption)

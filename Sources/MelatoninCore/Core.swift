@@ -117,6 +117,28 @@ public struct Volume: Codable, Identifiable, Equatable {
         return path.hasPrefix("/Volumes/") && !path.dropFirst("/Volumes/".count).contains("/")
     }
 }
+/// Read-only inventory of a currently mounted external or network volume.
+/// Its path is a presentation identity, never an operation UUID.
+public struct MountedVolumeObservation: Identifiable, Equatable, Sendable {
+    public let mountPath: String
+    public let name: String
+    public let network: Bool
+    public var id: String { mountPath }
+    public init?(mountPath: String, name: String, local: Bool?, internalVolume: Bool?, removable: Bool?, ejectable: Bool?) {
+        guard mountPath.hasPrefix("/"), mountPath != "/",
+              local == false || internalVolume == false || removable == true || ejectable == true else { return nil }
+        self.mountPath = mountPath
+        self.name = name.isEmpty ? (mountPath as NSString).lastPathComponent : name
+        self.network = local == false
+    }
+    public static func displayOnly(_ observations: [Self], actionable: [Volume]) -> [Self] {
+        let eligiblePaths = Set(actionable.filter { $0.safe }.compactMap(\.mountPath))
+        var seen = Set<String>()
+        return observations.filter { item in
+            (item.network || !eligiblePaths.contains(item.mountPath)) && seen.insert(item.mountPath).inserted
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
 public enum DiskPolicy {
     public static func unmountCandidates(_ volumes: [Volume], selected: Set<String>) -> [Volume] {
         let counts = Dictionary(grouping: volumes, by: \.id)

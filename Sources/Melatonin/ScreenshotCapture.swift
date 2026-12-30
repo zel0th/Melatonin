@@ -132,6 +132,15 @@ import Darwin
         try await verifyMenuExpansion(model:model,directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.session).environmentObject(model.disks).background(SettingsWindowBridge()),name:"settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         model.disks.enableModule(true)
+        model.disks.setFixtureMountedObservations([
+            MountedVolumeObservation(mountPath:"/Volumes/Example NAS",name:"Example NAS",local:false,internalVolume:nil,removable:false,ejectable:false)!,
+            MountedVolumeObservation(mountPath:"/Volumes/Example USB",name:"Example USB",local:true,internalVolume:false,removable:true,ejectable:true)!
+        ])
+        guard model.disks.displayOnlyVolumes.count == 2, model.disks.volumes.isEmpty else {throw CaptureError.menuGeometry("display-only observation fixture")}
+        let inventoryDisclosure=PanelDisclosure();inventoryDisclosure.disks=true
+        try await shot(Panel(model:model,disclosure:inventoryDisclosure).environmentObject(model.disks), name:"menu-disk-inventory",size:NSSize(width:310,height:440),title:"Melatonin",directory:dir,menu:true)
+        try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),name:"disk-inventory-settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
+        model.disks.setFixtureMountedObservations([])
         try await shot(SettingsScreen(model:model,initialSection:.extensions).environmentObject(model.disks).background(SettingsWindowBridge()),name:"extensions",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.statistics).environmentObject(model.disks).background(SettingsWindowBridge()),name:"statistics",size:NSSize(width:1000,height:900),title:L("settings"),directory:dir)
     }
