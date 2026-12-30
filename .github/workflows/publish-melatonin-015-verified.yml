@@ -1,0 +1,109 @@
+name: Publish already verified Melatonin 0.1.5
+on:
+  push:
+    branches: [codex/publish-0.1.5]
+    paths: ['.github/workflows/publish-melatonin-015-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: melatonin-publish-015
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Melatonin' && github.ref == 'refs/heads/codex/publish-0.1.5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/Melatonin
+    steps:
+      - name: Verify native run and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=f3e54380244f163360b4b31bd370198ae8e004ab
+          gh api repos/zel0th/Melatonin/actions/runs/52816291749 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .run_attempt == 2 and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/runs/52816291749/attempts/2/jobs > jobs.json
+          jq -e 'any(.jobs[]; .id == 163550658453 and .name == "verify" and .conclusion == "success" and any(.steps[]; .name == "Capture real native README views and test menu geometry and running-app lifetime" and .conclusion == "success"))' jobs.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18274573282 > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52816291749 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 2171548 and .digest == "sha256:0be77aacaada84731b9743dd78707a604d470e3d5b859d3112a564032d366760"' meta.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18274573282/zip > preview.zip
+          echo '0be77aacaada84731b9743dd78707a604d470e3d5b859d3112a564032d366760  preview.zip' | sha256sum -c
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == ['Melatonin-0.1.5-macOS-arm64.zip','SHA256SUMS'], z.namelist()
+              z.extractall('release')
+          PY
+          cd release
+          test "$(wc -l < SHA256SUMS)" = 1
+          grep -Fx '97e6c0a15716a53012e0c48687158222d4ab742c7ebf895017bcb3d665f7f936  Melatonin-0.1.5-macOS-arm64.zip' SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -tq Melatonin-0.1.5-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('Melatonin-0.1.5-macOS-arm64.zip') as z:
+              root='Melatonin.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.1.5'
+              assert str(p['CFBundleVersion'])=='6'
+              assert root+'MacOS/Melatonin' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/Melatonin')[:8].hex()=='cffaedfe0c000001'
+          PY
+          cd ..
+          gh api repos/zel0th/Melatonin/actions/artifacts/18275413678 > screens.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52816291749 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 1884102 and .digest == "sha256:782f1a7d1940446799aff14b8dd6179af71d2b877b61c937119c4d360578ff3c"' screens.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18275413678/zip > screenshots.zip
+          echo '782f1a7d1940446799aff14b8dd6179af71d2b877b61c937119c4d360578ff3c  screenshots.zip' | sha256sum -c
+          unzip -tq screenshots.zip
+          unzip -p screenshots.zip app-icon.png > release/app-icon.png
+          unzip -p screenshots.zip ru/menu-active-collapsed.png > release/menu-active-collapsed-ru.png
+          unzip -p screenshots.zip ru/menu-active-restored.png > release/menu-active-restored-ru.png
+          echo '5d979ddfa7aec5c89c73d907ad54c4afa44db3f81f28b196ed8764257c5bfdb7  release/app-icon.png' | sha256sum -c
+          echo '3464bdce9294eb4a20ae1af4c8967f7eda0ff6b40d636c1cc1725511fe6d41af  release/menu-active-collapsed-ru.png' | sha256sum -c
+          echo 'efb343cd1330a3fe412c6c5d178397003073170291a1127b3ec5eccd92c3cdc7  release/menu-active-restored-ru.png' | sha256sum -c
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.5
+          sha=f3e54380244f163360b4b31bd370198ae8e004ab
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/Melatonin/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - Меню явно обновляет высоту окна при раскрытии и сворачивании; верхняя граница сохраняется.
+          - Строки раскрытия теперь целиком являются кнопками, с локализованным состоянием для VoiceOver.
+          - Нативное тестовое окно с намеренно завышенной высотой самостоятельно уменьшилось с 641 до 441 точки без подгонки размера тестом. Повторные раскрытия и сворачивания прошли на обоих языках.
+          - Реальный MenuBarExtra в CI не удалось проверить; отсутствие артефактов и клики по краю строки требуют проверки на реальном Mac.
+          ## English
+          - Explicitly resize the native menu window on disclosure changes, keeping the top fixed.
+          - Full-width disclosure rows provide localized expanded/collapsed accessibility state.
+          - The deliberately oversized native test host resized itself from 641 to 441 points without fixture frame fitting. Repeated expansion/collapse passed in both languages.
+          - Real MenuBarExtra compositor evidence remains inconclusive; the reported desktop artifact and trailing-area pointer hit targets still require verification on a real Mac.
+          ## Screenshots / Скриншоты
+          Actual native hosted views with synthetic session data.
+          ![App icon](https://github.com/zel0th/Melatonin/releases/download/v0.1.5/app-icon.png)
+          ![Collapsed active session](https://github.com/zel0th/Melatonin/releases/download/v0.1.5/menu-active-collapsed-ru.png)
+          ![Restored active session](https://github.com/zel0th/Melatonin/releases/download/v0.1.5/menu-active-restored-ru.png)
+          ## Verification
+          [Native macOS 27 Apple Silicon run](https://github.com/zel0th/Melatonin/actions/runs/52816291749), attempt 2: 29/29 unit tests, packaged app smoke launch, 27 native screenshot assets, ad hoc signature and architecture verification. Native NSWindow fixtures verified repeated collapse/expansion and restoring the original top/frame in both languages. Running-app lifetime harness passed. The separate actual status menu compositor report was inconclusive, not a proof of eliminating the artifact. Real external disk/NAS hardware and comparative CPU/memory were not tested. Ad hoc signed, not Apple-notarized.
+          NOTES
+          gh release create "$tag" release/Melatonin-0.1.5-macOS-arm64.zip release/SHA256SUMS release/app-icon.png release/menu-active-collapsed-ru.png release/menu-active-restored-ru.png --target "$sha" --title 'Melatonin 0.1.5 — Menu height and full-row disclosure' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/Melatonin/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.1.5" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/Melatonin/releases/"$rid"/assets > assets.json
+          jq -e 'length == 5 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/Melatonin/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
