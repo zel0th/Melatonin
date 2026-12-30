@@ -185,3 +185,6 @@
 "app.none.running" = "Нет подходящих запущенных приложений";
 "app.session.active" = "До закрытия: %@";
 "app.not.running" = "Выбранное приложение уже закрыто.";
+
+"menu.expanded" = "Развёрнуто";
+"menu.collapsed" = "Свёрнуто";

@@ -159,19 +159,27 @@ import Darwin
         let root=Panel(model:model,anchorsWindow:true,disclosure:disclosure)
             .environmentObject(model.disks)
             .background(Color(nsColor:NSColor.windowBackgroundColor))
-        let w=NSWindow(contentRect:NSRect(x:screen.visibleFrame.minX+20,y:screen.visibleFrame.minY+20,width:310,height:320),
+        let w=NSWindow(contentRect:NSRect(x:screen.visibleFrame.minX+20,y:screen.visibleFrame.minY+20,width:310,height:613),
                        styleMask:[.titled,.closable],backing:.buffered,defer:false)
         w.isReleasedWhenClosed=false; w.title="Melatonin"; w.appearance=NSAppearance(named:.aqua)
         let host=NSHostingView(rootView:root)
+        // Simulate the real status host retaining its previous size. No test
+        // helper sets content/frame size after opening; production anchor
+        // must propagate its measured desired height itself.
+        host.sizingOptions=[]
         w.contentView=host; window=w
         let top=screen.visibleFrame.maxY-8
         w.setFrameOrigin(NSPoint(x:screen.visibleFrame.minX+20,y:top-w.frame.height))
+        let staleHeight=w.frame.height
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
         try await Task.sleep(nanoseconds:500_000_000)
         try await fitMenuWindow(host,w)
         let base=w.frame
-        guard abs(base.maxY-top)<2 else {throw CaptureError.menuGeometry("initial top: \(base.maxY), expected \(top)")}
+        guard abs(base.maxY-top)<2,base.height<staleHeight-8 else {
+            throw CaptureError.menuGeometry("sticky host did not shrink itself: \(staleHeight) -> \(base), expected top \(top)")
+        }
+        print("PASS retained host shrank itself: \(staleHeight) -> \(base.height) points; no fixture frame fitting")
         try saveWindow(w,name:"menu-collapsed",directory:directory)
 
         disclosure.custom=true
@@ -258,21 +266,18 @@ import Darwin
         }
     }
     private func fitMenuWindow<V:View>(_ host:NSHostingView<V>,_ w:NSWindow) async throws {
-        for _ in 0..<3 {
-            try await Task.sleep(nanoseconds:220_000_000)
+        // Only wait and allow SwiftUI/AppKit layout to settle. Calling
+        // setFrame or setContentSize here would mask the exact real-world bug.
+        var last=w.frame,stable=0
+        for _ in 0..<12 {
+            try await Task.sleep(nanoseconds:150_000_000)
             host.layoutSubtreeIfNeeded()
-            let fitted=host.fittingSize
-            guard fitted.height.isFinite, fitted.height>20 else {throw CaptureError.menuGeometry("invalid ideal height: \(fitted)")}
-            let size=w.frameRect(forContentRect:NSRect(origin:.zero,size:NSSize(width:310,height:fitted.height))).size
-            if abs(w.frame.height-size.height)>0.5 {
-                // Deliberately simulate a centered resize. The real production
-                // anchor must restore the previously observed upper edge.
-                let old=w.frame
-                w.setFrame(NSRect(x:old.minX,y:old.midY-size.height/2,width:size.width,height:size.height),display:true)
-            }
+            guard w.frame.height.isFinite,w.frame.height>20 else{throw CaptureError.menuGeometry("invalid native height")}
+            if abs(w.frame.height-last.height)<0.2 && abs(w.frame.minY-last.minY)<0.2 {stable+=1}else{stable=0}
+            if stable>=4{return}
+            last=w.frame
         }
-        try await Task.sleep(nanoseconds:300_000_000)
-        host.layoutSubtreeIfNeeded()
+        throw CaptureError.menuGeometry("native menu did not settle")
     }
     private func shot<V:View>(_ root:V,name:String,size:NSSize,title:String,directory:URL,menu:Bool=false,maximumMenuContentHeight:CGFloat?=nil) async throws {
         window?.close()

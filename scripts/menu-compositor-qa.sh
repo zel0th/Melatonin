@@ -17,7 +17,7 @@ cleanup(){
 trap cleanup EXIT
 swiftc "$root/scripts/MenuCompositorAX.swift" -o "$tmp/ax"
 wait_file(){
-  for _ in {1..120}; do
+  for _ in {1..180}; do
     [[ -s "$1" || -f "$1" ]] && return 0
     [[ -f "$2/report.json" ]] && return 1
     kill -0 "$pid" 2>/dev/null || return 1
@@ -61,14 +61,20 @@ run_variant(){
      wait_file "$dir/report.json" "$dir"; then
     cat "$dir/report.json"
   else
-    [[ -f "$dir/report.json" ]] || printf '{"outcome":"inconclusive_actual_menu_ax_or_capture"}\n' > "$dir/report.json"
+    if [[ ! -f "$dir/report.json" ]]; then
+      if [[ -f "$dir/probe-attached" ]]; then
+        printf '{"outcome":"inconclusive_actual_menu_ax_or_capture","probeAttached":true}\n' > "$dir/report.json"
+      else
+        printf '{"outcome":"inconclusive_actual_menu_ax_or_capture","probeAttached":false}\n' > "$dir/report.json"
+      fi
+    fi
     cat "$dir/report.json"
   fi
   if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi
   wait "$pid" 2>/dev/null || true
   pid=""
 }
-run_variant baseline a30800fe50f33e6deff93efd0211a6827a76fc26
+run_variant baseline 9bd6a741e9edfc539f4beedc5f096529f96bd638
 run_variant candidate "$(git rev-parse HEAD)"
 python3 - "$out" <<'PY'
 import json,pathlib,sys

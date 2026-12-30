@@ -91,6 +91,13 @@ private struct MenuHeaderHeight:PreferenceKey {
                            maximumContentHeight:Double(limit),headerHeight:Double(headerHeight)))
     }
 
+    // The full height is an explicit value, not just a width/scroll view
+    // ideal size. MenuBarExtra can retain the previously expanded host
+    // frame even though its SwiftUI body has already collapsed.
+    private var desiredContentHeight:CGFloat {
+        CGFloat(MenuPanelGeometry.panelContentHeight(viewportHeight:Double(viewportHeight),headerHeight:Double(headerHeight)))
+    }
+
     // Disclosure transitions change the native status-window frame. Apply a
     // single synchronous, non-animated layout transaction so the compositor
     // does not retain a previous larger window extent during collapse.
@@ -111,13 +118,42 @@ private struct MenuHeaderHeight:PreferenceKey {
             HStack {T(title);Spacer()}.padding(.vertical,4).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
+    private func expandable<Title:View,Content:View>(_ expanded:Binding<Bool>,id:String,
+                                                    @ViewBuilder label:()->Title,
+                                                    @ViewBuilder content:()->Content)->some View {
+        VStack(alignment:.leading,spacing:0) {
+            Button {
+                withoutResizeAnimation(expanded).wrappedValue = !expanded.wrappedValue
+            } label:{
+                HStack(spacing:6) {
+                    Image(systemName:expanded.wrappedValue ? "chevron.down":"chevron.right")
+                        .font(.system(size:10,weight:.semibold))
+                        .frame(width:12).accessibilityHidden(true)
+                    label().frame(maxWidth:.infinity,alignment:.leading)
+                }
+                .padding(.vertical,4)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(T(expanded.wrappedValue ? "menu.expanded":"menu.collapsed"))
+            .accessibilityIdentifier(id)
+            if expanded.wrappedValue {content()}
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func menuLabel(_ title:String)->some View {
+        HStack {T(title);Spacer(minLength:0)}
+            .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,3)
+            .contentShape(Rectangle())
+    }
     private func presets(_ title:String,_ values:[Int],factor:Int,unit:String)->some View {
         Menu {
             ForEach(values,id:\.self) {n in
                 Button("\(n) "+L(unit)) {model.start(minutes:Double(n*factor))}
             }
         } label: {
-            HStack {T(title);Spacer()}
+            menuLabel(title)
         }.menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading)
     }
     private func recordTime(_ date:Date)->String {
@@ -146,7 +182,9 @@ private struct MenuHeaderHeight:PreferenceKey {
                         if let name=model.appSessionName {
                             Label(fmt("app.session.active",name),systemImage:"app").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.timer)) {
+                        expandable($disclosure.timer,id:"menu.active.timer") { 
+                            HStack {T("remaining").foregroundStyle(.secondary);Spacer();Text(s.remaining(at:model.now).map(time) ?? "∞").monospacedDigit()}
+                        } content: {
                             VStack(alignment:.leading,spacing:8) {
                                 HStack {
                                     Slider(value:Binding(get:{length},set:{length=($0/5).rounded()*5}),in:5...720).accessibilityLabel(L("menu.custom.duration"))
@@ -158,15 +196,13 @@ private struct MenuHeaderHeight:PreferenceKey {
                                     Button(L("indefinite")){model.setTimer(0)}
                                 }.controlSize(.small)
                             }.padding(.top,5)
-                        } label: {
-                            HStack {T("remaining").foregroundStyle(.secondary);Spacer();Text(s.remaining(at:model.now).map(time) ?? "∞").monospacedDigit()}
                         }.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
-                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.options)) {
+                        expandable($disclosure.options,id:"menu.active.options") {T("menu.options")} content: {
                             VStack(alignment:.leading,spacing:8) {
                                 Toggle(L("keep.display"),isOn:Binding(get:{model.session?.keepDisplay ?? false},set:{model.setDisplay($0)})).toggleStyle(.switch).controlSize(.small)
                                 row("display.off"){model.turnDisplayOff()}
                             }.padding(.top,6)
-                        } label:{T("menu.options")}.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                        }.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
                     } else if let last=model.history.last {
                         VStack(alignment:.leading,spacing:3) {
                             Text(fmt("menu.last.session",time(last.duration))).font(.callout.weight(.medium)).monospacedDigit()
@@ -184,7 +220,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                         .accessibilityIdentifier("menu.start.minutes")
                     presets("hours",[1,2,3,4,6,8,12],factor:60,unit:"hr")
                         .accessibilityIdentifier("menu.start.hours")
-                    DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.custom)) {
+                    expandable($disclosure.custom,id:"menu.start.other") {T("menu.other")} content: {
                         VStack(alignment:.leading,spacing:8) {
                             HStack {
                                 Stepper(value:$length,in:5...720,step:5) {Text("\(Int(length)) "+L("min")).monospacedDigit()}
@@ -194,15 +230,16 @@ private struct MenuHeaderHeight:PreferenceKey {
                                 .datePickerStyle(.compact)
                             Button(L("start.until")){model.start(minutes:until.timeIntervalSinceNow/60)}.disabled(until<=model.now)
                         }.padding(.top,6)
-                    } label:{T("menu.other")}.accessibilityIdentifier("menu.start.other")
-                    Menu(L("app.until.quit")) {
+                    }
+                    Menu {
                         let targets=model.runningAppTargets()
                         if targets.isEmpty {T("app.none.running")}
                         else {ForEach(targets) {target in Button(target.name){model.startUntilApp(target)}}}
-                    }.menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("menu.start.app")
+                    } label:{menuLabel("app.until.quit")}
+                    .menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("menu.start.app")
                     if disks.moduleEnabled {
                         Divider()
-                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.disks)) {
+                        expandable($disclosure.disks,id:"menu.disks") {Label(L("disks"),systemImage:"externaldrive")} content: {
                             VStack(alignment:.leading,spacing:7) {
                                 Button(L("disk.unmount")){confirmUnmount=true}.disabled(disks.busy || disks.selected.isEmpty)
                                 Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
@@ -210,8 +247,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                                 if !disks.unknown.isEmpty {T("disk.unknown").foregroundStyle(.orange).font(.caption)}
                                 if !disks.failed.isEmpty {T("disk.error").foregroundStyle(.orange).font(.caption)}
                             }.padding(.top,6)
-                        } label:{Label(L("disks"),systemImage:"externaldrive")}
-                            .accessibilityIdentifier("menu.disks")
+                        }
                             .confirmationDialog(L("disk.confirm"),isPresented:$confirmUnmount,titleVisibility:.visible) {
                                 Button(L("disk.unmount")){disks.unmountSelected()}
                             } message:{T("disk.safety")}
@@ -219,19 +255,21 @@ private struct MenuHeaderHeight:PreferenceKey {
                     if model.pauseTriggers {
                         row("resume"){model.resumeTriggers()}.foregroundStyle(.orange)
                     } else if !model.triggers.isEmpty {
-                        Menu(L("pause")){
+                        Menu {
                             ForEach([10,30,60,120],id:\.self){n in Button("\(n) "+L("min")){model.pause(forMinutes:Double(n))}}
                             Button(L("indefinite")){model.pause(forMinutes:nil)}
-                        }.menuStyle(.borderlessButton)
+                        } label:{menuLabel("pause")}
+                        .menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading)
                     }
                     Divider()
                     row("menu.settings"){openWindow(id:"settings");NSApp.activate(ignoringOtherApps:true)}.keyboardShortcut(",")
                     Divider()
                     row("menu.about") {NSApp.activate(ignoringOtherApps:true);NSApp.orderFrontStandardAboutPanel(nil)}
-                    Menu(L("menu.help")) {
+                    Menu {
                         Button(L("menu.guide")){if let u=URL(string:"https://github.com/zel0th/Melatonin#readme"){NSWorkspace.shared.open(u)}}
                         Button(L("menu.report")){if let u=URL(string:"https://github.com/zel0th/Melatonin/issues"){NSWorkspace.shared.open(u)}}
-                    }.menuStyle(.borderlessButton)
+                    } label:{menuLabel("menu.help")}
+                    .menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading)
                     Divider()
                     row("quit"){model.end(suppress:false);NSApp.terminate(nil)}.keyboardShortcut("q")
                 }
@@ -244,7 +282,9 @@ private struct MenuHeaderHeight:PreferenceKey {
             .defaultScrollAnchor(.top)
             .accessibilityIdentifier("menu.scroll.body")
         }
-        .padding(13).frame(width:310)
+        .padding(13)
+        .frame(width:310,height:desiredContentHeight,alignment:.topLeading)
+        .fixedSize(horizontal:false,vertical:true)
         .onAppear {model.setMenuVisible(true)}
         .onDisappear {model.setMenuVisible(false)}
         .onPreferenceChange(MenuBodyHeight.self){height in
@@ -255,7 +295,7 @@ private struct MenuHeaderHeight:PreferenceKey {
         }
         .background {
             if anchorsWindow {
-                MenuWindowAnchor{height in
+                MenuWindowAnchor(desiredContentHeight:desiredContentHeight){height in
                     if height.isFinite && height>0 && abs(height-availableHeight)>0.5 {updateWithoutResizeAnimation{availableHeight=height}}
                 }.allowsHitTesting(false)
             }

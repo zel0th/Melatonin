@@ -18,6 +18,22 @@ final class MenuPanelGeometryTests: XCTestCase {
             for (origin,height) in zip(origins,cycle){XCTAssertEqual(origin+height,top)}
         }
     }
+    func testRetained613PointNativeFrameUsesMeasuredContentInstead() {
+        let collapsed=MenuPanelGeometry.panelContentHeight(viewportHeight:413,headerHeight:26)
+        XCTAssertEqual(collapsed,474)
+        let frame=MenuPanelGeometry.frameHeight(desiredContentHeight:collapsed,maximumContentHeight:800,chromeHeight:0)
+        XCTAssertEqual(frame,474)
+        XCTAssertNotEqual(frame,613)
+        XCTAssertEqual(MenuPanelGeometry.anchoredOriginY(top:850,frameHeight:frame),376)
+        let expanded=MenuPanelGeometry.frameHeight(desiredContentHeight:613,maximumContentHeight:800,chromeHeight:0)
+        XCTAssertEqual(expanded,613)
+        XCTAssertEqual(MenuPanelGeometry.frameHeight(desiredContentHeight:collapsed,maximumContentHeight:800,chromeHeight:0),frame)
+    }
+    func testRequestedFrameRespectsAvailableContentAndChrome() {
+        let actual=MenuPanelGeometry.frameHeight(desiredContentHeight:800,maximumContentHeight:391,chromeHeight:14)
+        XCTAssertEqual(actual,405)
+        XCTAssertEqual(MenuPanelGeometry.anchoredOriginY(top:440,frameHeight:actual),35)
+    }
     func testSmallDisplayLimitsOnlyScrollableViewport() {
         let available = MenuPanelGeometry.contentHeight(top:440,screenBottom:30,chromeHeight:14)
         XCTAssertEqual(available,391)

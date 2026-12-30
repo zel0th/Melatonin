@@ -1,7 +1,7 @@
-name: Melatonin 0.1.4 native menu collapse QA
+name: Melatonin 0.1.5 native explicit menu height QA
 on:
   push:
-    branches: [main, codex/menu-collapse-0.1.4]
+    branches: [main, codex/menu-height-0.1.5]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -36,9 +36,9 @@ jobs:
         run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: melatonin-preview-0.1.4
+          name: melatonin-preview-0.1.5
           path: |
-            dist/Melatonin-0.1.4-macOS-arm64.zip
+            dist/Melatonin-0.1.5-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

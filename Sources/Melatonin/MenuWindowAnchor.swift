@@ -1,15 +1,21 @@
 import AppKit
 import SwiftUI
 import MelatoninCore
+import OSLog
 
-/// MenuBarExtra's window is sized by SwiftUI. Keep its original top when that size
-/// changes, using only public NSWindow geometry/notifications. Never intercept
-/// global pointer/keyboard events or change the window delegate.
+/// The native MenuBarExtra host may retain an older larger/smaller frame
+/// despite a SwiftUI disclosure layout change. Propagate the explicit content
+/// height to the actual NSWindow, keeping the original upper edge. Never
+/// intercept global input or change the native window delegate.
 struct MenuWindowAnchor: NSViewRepresentable {
+    let desiredContentHeight:CGFloat
     let onAvailableHeight: (CGFloat) -> Void
-    func makeNSView(context: Context) -> AnchorView { AnchorView(onAvailableHeight:onAvailableHeight) }
+    func makeNSView(context: Context) -> AnchorView {
+        AnchorView(desiredContentHeight:desiredContentHeight,onAvailableHeight:onAvailableHeight)
+    }
     func updateNSView(_ nsView: AnchorView, context: Context) {
         nsView.onAvailableHeight = onAvailableHeight
+        nsView.setDesiredContentHeight(desiredContentHeight)
     }
 
     final class AnchorView: NSView {
@@ -17,13 +23,17 @@ struct MenuWindowAnchor: NSViewRepresentable {
         private var top: CGFloat?
         private var lastAvailableHeight: CGFloat?
         private var queued = false
-        private var correctionHeight: CGFloat?
+        private var correctionTarget: NSRect?
+        private var desiredContentHeight:CGFloat
+        private let traceEnabled=ProcessInfo.processInfo.environment["MELATONIN_TRACE_MENU"]=="1"
+        private let logger=Logger(subsystem:"com.zel0th.Melatonin",category:"MenuGeometry")
         private var correctionCount = 0
         private var redrawQueued = false
         private var lastFrameSize: NSSize?
         private var generation = 0
 
-        init(onAvailableHeight: @escaping (CGFloat) -> Void) {
+        init(desiredContentHeight:CGFloat,onAvailableHeight: @escaping (CGFloat) -> Void) {
+            self.desiredContentHeight=desiredContentHeight
             self.onAvailableHeight = onAvailableHeight
             super.init(frame:.zero)
         }
@@ -38,7 +48,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
             redrawQueued = false
             top = nil
             lastAvailableHeight = nil
-            correctionHeight = nil
+            correctionTarget = nil
             correctionCount = 0
             lastFrameSize = nil
         }
@@ -56,7 +66,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
             // A freshly shown status window can belong to another screen.
             top = nil
             lastAvailableHeight = nil
-            correctionHeight = nil
+            correctionTarget = nil
             correctionCount = 0
             lastFrameSize = nil
             enqueueGeometry()
@@ -65,12 +75,27 @@ struct MenuWindowAnchor: NSViewRepresentable {
             // Respect placement on the new display rather than an old screen's origin.
             top = nil
             lastAvailableHeight = nil
-            correctionHeight = nil
+            correctionTarget = nil
             correctionCount = 0
             lastFrameSize = nil
             enqueueGeometry()
         }
         @objc private func geometryChanged(_ note:Notification) { enqueueGeometry() }
+        func setDesiredContentHeight(_ height:CGFloat) {
+            guard height.isFinite,height>0,abs(desiredContentHeight-height)>0.25 else{return}
+            desiredContentHeight=height
+            correctionTarget=nil;correctionCount=0
+            enqueueGeometry()
+        }
+        override func layout(){
+            super.layout()
+            // A status-panel host can lay out without a resize notification.
+            // Re-evaluate only until the finite correction budget is exhausted.
+            if let w=window,w.isVisible,correctionCount<2,
+               correctionTarget.map({abs(w.frame.height-$0.height)>0.5 || abs(w.frame.minY-$0.minY)>0.5}) ?? true {
+                enqueueGeometry()
+            }
+        }
         private func enqueueGeometry() {
             guard !queued else { return }
             queued = true
@@ -115,24 +140,32 @@ struct MenuWindowAnchor: NSViewRepresentable {
                 lastAvailableHeight=available
                 onAvailableHeight(available)
             }
-            let y=CGFloat(MenuPanelGeometry.anchoredOriginY(top:Double(top),frameHeight:Double(w.frame.height)))
-            if correctionHeight.map({abs($0-w.frame.height)>0.5}) ?? true {
-                correctionHeight=w.frame.height
-                correctionCount=0
+            let targetHeight=CGFloat(MenuPanelGeometry.frameHeight(desiredContentHeight:Double(desiredContentHeight),
+                maximumContentHeight:Double(available),chromeHeight:Double(chrome)))
+            let target=NSRect(x:w.frame.minX,
+                              y:CGFloat(MenuPanelGeometry.anchoredOriginY(top:Double(top),frameHeight:Double(targetHeight))),
+                              width:w.frame.width,height:targetHeight)
+            if correctionTarget.map({abs($0.height-target.height)>0.5 || abs($0.maxY-target.maxY)>0.5 || abs($0.width-target.width)>0.5}) ?? true {
+                correctionTarget=target;correctionCount=0
             }
-            // If the system refuses a move, never enter a repeating geometry
-            // negotiation at the same size. A new layout gets its own budget.
-            let size=w.frame.size
-            let sizeChanged=lastFrameSize.map{abs($0.height-size.height)>0.5 || abs($0.width-size.width)>0.5} ?? true
-            lastFrameSize=size
-            let needsMove=abs(w.frame.minY-y)>0.5 && correctionCount<2
-            if needsMove {
+            // Corrections are driven by desired content, not by whatever
+            // stale size MenuBarExtra happens to report. At most two attempts
+            // per distinct desired frame; no continuous resize negotiation.
+            let before=w.frame
+            let sizeChanged=lastFrameSize.map{abs($0.height-before.height)>0.5 || abs($0.width-before.width)>0.5} ?? true
+            let mismatch=abs(before.height-target.height)>0.5 || abs(before.minY-target.minY)>0.5
+            if mismatch && correctionCount<2 {
                 correctionCount+=1
-                // Commit the anchor and redraw in one non-animated frame
-                // change instead of a separate origin move during collapse.
-                w.setFrame(NSRect(x:w.frame.minX,y:y,width:size.width,height:size.height),display:true,animate:false)
-            }
-            if sizeChanged || needsMove{enqueueRedraw(for:w)}
+                w.setFrame(target,display:true,animate:false)
+                if traceEnabled {
+                    logger.notice("resize desired content=\(self.desiredContentHeight,privacy:.public) before=\(before.height,privacy:.public) target=\(target.height,privacy:.public) actual=\(w.frame.height,privacy:.public) top=\(w.frame.maxY,privacy:.public)")
+                }
+                // Retry once if the host ignored this frame and did not send a
+                // resize notification. A subsequent desired height resets it.
+                if abs(w.frame.height-target.height)>0.5 || abs(w.frame.minY-target.minY)>0.5 {enqueueGeometry()}
+                enqueueRedraw(for:w)
+            }else if sizeChanged {enqueueRedraw(for:w)}
+            lastFrameSize=w.frame.size
         }
     }
 }

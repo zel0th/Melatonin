@@ -185,3 +185,6 @@
 "app.none.running" = "No eligible apps running";
 "app.session.active" = "Until %@ quits";
 "app.not.running" = "The selected app is no longer running.";
+
+"menu.expanded" = "Expanded";
+"menu.collapsed" = "Collapsed";

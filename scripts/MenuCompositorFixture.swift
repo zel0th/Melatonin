@@ -35,7 +35,7 @@ import Darwin
 private struct CompositorWindowProbe:NSViewRepresentable {
     let found:(NSWindow)->Void
     func makeNSView(context:Context)->Probe{Probe(found)}
-    func updateNSView(_ nsView:Probe,context:Context){}
+    func updateNSView(_ nsView:Probe,context:Context){if let w=nsView.window{found(w)}}
     final class Probe:NSView{
         let found:(NSWindow)->Void
         init(_ found:@escaping(NSWindow)->Void){self.found=found;super.init(frame:.zero)}
@@ -46,6 +46,8 @@ private struct CompositorWindowProbe:NSViewRepresentable {
 @MainActor final class CompositorCoordinator{
     static let shared=CompositorCoordinator()
     private var backdrop:NSWindow?,started=false,finished=false
+    private weak var pendingWindow:NSWindow?
+    private var pendingDisclosure:PanelDisclosure?
     private var report:[String:Any]=["scope":"actual_MenuBarExtra_synthetic_desktop","schema":1]
     private var directory:URL?
     private enum Problem:Error{case unavailable(String)}
@@ -63,12 +65,19 @@ private struct CompositorWindowProbe:NSViewRepresentable {
         b.backgroundColor=NSColor(srgbRed:0.22,green:0.62,blue:0.48,alpha:1)
         b.ignoresMouseEvents=true;b.orderFrontRegardless();backdrop=b
         marker("ready")
+        if let w=pendingWindow,let disclosure=pendingDisclosure{start(window:w,disclosure:disclosure)}
         DispatchQueue.main.asyncAfter(deadline:.now()+70){[weak self] in self?.finish("inconclusive_fixture_timeout")}
     }
     func start(window:NSWindow,disclosure:PanelDisclosure){
+        pendingWindow=window;pendingDisclosure=disclosure
         guard !started,!finished,directory != nil,backdrop != nil else{return};started=true
+        report["probeAttached"]=true
+        marker("probe-attached")
         Task{@MainActor in
-            do{try await run(window,disclosure)}catch{
+            do{
+                try await waitState("actual MenuBarExtra window visible"){window.isVisible}
+                try await run(window,disclosure)
+            }catch{
                 report["problem"]=String(describing:error)
                 finish("inconclusive_observation")
             }

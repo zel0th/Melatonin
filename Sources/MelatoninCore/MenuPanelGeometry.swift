@@ -10,6 +10,12 @@ public enum MenuPanelGeometry {
                                       paddingAndSpacing: Double = 35) -> Double {
         max(1, min(ceil(naturalHeight), floor(maximumContentHeight - headerHeight - paddingAndSpacing)))
     }
+    public static func panelContentHeight(viewportHeight:Double,headerHeight:Double,paddingAndSpacing:Double=35)->Double {
+        max(1,max(0,viewportHeight)+max(0,headerHeight)+max(0,paddingAndSpacing))
+    }
+    public static func frameHeight(desiredContentHeight:Double,maximumContentHeight:Double,chromeHeight:Double)->Double {
+        max(1,min(max(1,desiredContentHeight),max(1,maximumContentHeight)))+max(0,chromeHeight)
+    }
     public static func anchoredOriginY(top: Double, frameHeight: Double) -> Double {
         top - frameHeight
     }
