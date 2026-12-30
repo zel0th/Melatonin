@@ -27,6 +27,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     private var appSessionTarget: LiveAppTarget?
     private let isScreenshotFixture: Bool
     @Published var now = Date()
+    private var menuVisible = false
     @Published var duration = 0.0 { didSet { persist() } }
     @Published var keepDisplay = false { didSet { persist() } }
     @Published var lowBattery = 15.0 { didSet { persist() } }
@@ -196,7 +197,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         if session != nil { end(suppress:false) }
         let isDisplay=display ?? keepDisplay, mins=minutes ?? duration
         guard assertions.start(display:isDisplay) else { issue="assertion.error"; return }
-        let date=Date(); session=Session(started:date,end:mins>0 ? date.addingTimeInterval(mins*60) : nil,origin:origin,keepDisplay:isDisplay)
+        let date=Date(); now=date; session=Session(started:date,end:mins>0 ? date.addingTimeInterval(mins*60) : nil,origin:origin,keepDisplay:isDisplay)
         appSessionTarget=app;appSessionName=app?.name
         activeTriggerID=triggerID; issue=""; notify("notice.start")
     }
@@ -212,20 +213,20 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         if assertions.start(display:keep) { s.keepDisplay=keep; session=s }
         else { end(); issue="assertion.error" }
     }
-    func setTimer(_ minutes:Double) { guard var s=session else { start(minutes:minutes); return }; s.end=minutes>0 ? Date().addingTimeInterval(minutes*60) : nil; session=s }
+    func setTimer(_ minutes:Double) { guard var s=session else { start(minutes:minutes); return }; let date=Date();s.end=minutes>0 ? date.addingTimeInterval(minutes*60) : nil; now=date;session=s }
     func addTime(_ minutes:Double) { guard var s=session else {return}; s.extend(by:minutes*60,at:Date()); session=s; tick() }
     func turnDisplayOff() {
         if session?.keepDisplay == true { setDisplay(false) }
         let p=Process(); p.executableURL=URL(fileURLWithPath:"/usr/bin/pmset");p.arguments=["displaysleepnow"];p.standardOutput=FileHandle.nullDevice;p.standardError=FileHandle.nullDevice
         do {try p.run()} catch {issue="display.error"}
     }
-    private func matching() -> [Trigger] {
+    private func matching(at date:Date) -> [Trigger] {
         let ws=NSWorkspace.shared
         let power=powerState()
         let e=MelatoninCore.Environment(apps:Set(ws.runningApplications.compactMap(\.bundleIdentifier)),frontmost:ws.frontmostApplication?.bundleIdentifier,
             onAC:power.0,displayCount:NSScreen.screens.count,volumes:Set(disks.volumes.map(\.id)),
             idleSeconds:CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:.init(rawValue:UInt32.max) ?? .null),
-            hour:Calendar.current.component(.hour,from:Date()),signals:signals.active(at:Date()))
+            hour:Calendar.current.component(.hour,from:date),signals:signals.active(at:date))
         return triggers.filter{$0.matches(e)}
     }
     private func guardReason() -> String? {
@@ -238,18 +239,31 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     }
     func pause(forMinutes minutes:Double?) { pauseTriggers=true; pauseUntil=minutes.map{Date().addingTimeInterval(max(1,$0)*60)} }
     func resumeTriggers() {pauseTriggers=false;pauseUntil=nil}
+    func setMenuVisible(_ visible:Bool) {
+        guard !isScreenshotFixture,menuVisible != visible else{return}
+        menuVisible=visible
+        if visible {now=Date()}
+    }
     func tick() {
-        now=Date()
-        if let until=pauseUntil, now>=until { resumeTriggers() }
-        if session?.expired(at:now)==true {end()}
+        let timestamp=Date()
+        // A closed idle menu has no running clock to redraw. Internal time
+        // always uses the fresh timestamp even if the published UI clock is
+        // unchanged. Existing 1s expiry/lifetime and 5s safety cadence remain.
+        if TickWork.publishesClock(menuVisible:menuVisible,showTime:showTime,shortTime:shortTime,session:session,previous:now,current:timestamp) {now=timestamp}
+        if let until=pauseUntil, timestamp>=until { resumeTriggers() }
+        if session?.expired(at:timestamp)==true {end()}
         guard !sleeping else {return}
         if let target=appSessionTarget, !isTargetRunning(target) {end()}
-        if now.timeIntervalSince(lastRuleCheck)>=5 {
-            lastRuleCheck=now
-            let reason=guardReason()
+        if timestamp.timeIntervalSince(lastRuleCheck)>=5 {
+            lastRuleCheck=timestamp
+            let hasRules=TickWork.needsRuleEnvironment(triggers)
+            let reason=TickWork.needsPowerCheck(session:session,hasEnabledRules:hasRules) ? guardReason():nil
             let powerBlocked=reason != nil
             if session != nil, let reason=reason {end(suppress:false);issue=reason}
-            let matches=matching()
+            // Environment collection enumerates apps/displays and reads power
+            // and input idle state. Disabled/empty rules cannot match.
+            // Intersect below even with [] so old suppression is still cleared.
+            let matches=hasRules ? matching(at:timestamp):[]
             suppressUntilClear.formIntersection(Set(matches.map(\.id)))
             let active=matches.filter{!suppressUntilClear.contains($0.id)}
             if pauseTriggers || powerBlocked || active.isEmpty {
@@ -259,8 +273,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
                 else if session?.origin == .trigger, chosen.keepDisplay != session?.keepDisplay {setDisplay(chosen.keepDisplay)}
             }
         }
-        if session != nil, aliveEnabled, !alivePath.isEmpty, !aliveInFlight, !disks.busy, now.timeIntervalSince(lastAlive)>=max(30,aliveInterval) {
-            lastAlive=now; aliveInFlight=true
+        if session != nil, aliveEnabled, !alivePath.isEmpty, !aliveInFlight, !disks.busy, timestamp.timeIntervalSince(lastAlive)>=max(30,aliveInterval) {
+            lastAlive=timestamp; aliveInFlight=true
             let path=alivePath
             DispatchQueue.global(qos:.utility).async { [weak self] in
                 // Open a selected ordinary file read-only, without following a symlink.

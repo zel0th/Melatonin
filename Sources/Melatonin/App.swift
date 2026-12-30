@@ -230,6 +230,8 @@ private struct MenuHeaderHeight:PreferenceKey {
             .accessibilityIdentifier("menu.scroll.body")
         }
         .padding(13).frame(width:310)
+        .onAppear {model.setMenuVisible(true)}
+        .onDisappear {model.setMenuVisible(false)}
         .onPreferenceChange(MenuBodyHeight.self){height in
             if height.isFinite && height>0 && abs(height-naturalBodyHeight)>0.5 {naturalBodyHeight=height}
         }

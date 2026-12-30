@@ -16,6 +16,24 @@ public struct Session: Equatable, Codable {
     }
 }
 
+/// Decide which periodic UI/environment work is needed without changing the
+/// frequency or timing of session expiry, app lifetime or the safety watchdog.
+public enum TickWork {
+    public static func publishesClock(menuVisible:Bool,showTime:Bool,shortTime:Bool,session:Session?,previous:Date,current:Date)->Bool {
+        if menuVisible {return true}
+        guard showTime,let session,let before=session.remaining(at:previous),let after=session.remaining(at:current) else{return false}
+        // Keep the status-item update cadence equal to the displayed clock.
+        // Short clock has the distinct '<0:01' bucket at 1...59 seconds.
+        func bucket(_ seconds:TimeInterval)->Double {
+            let rounded=max(0,seconds.rounded(.up))
+            return shortTime ? (rounded>0 && rounded<60 ? -1 : floor(rounded/60)):rounded
+        }
+        return bucket(before) != bucket(after)
+    }
+    public static func needsRuleEnvironment(_ triggers:[Trigger])->Bool { triggers.contains(where:\.enabled) }
+    public static func needsPowerCheck(session:Session?,hasEnabledRules:Bool)->Bool {session != nil || hasEnabledRules}
+}
+
 public struct TriggerCondition: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var kind: Trigger.Kind

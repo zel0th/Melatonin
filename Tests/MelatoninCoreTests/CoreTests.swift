@@ -9,6 +9,34 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(s.expired(at: now)); XCTAssertTrue(s.expired(at: now.addingTimeInterval(60)))
         s.extend(by: 120, at: now); XCTAssertEqual(s.remaining(at: now), 180)
     }
+    func testClockWorkMatchesDisplayedCountdownAndMenuVisibility() {
+        let t=Date(timeIntervalSinceReferenceDate:1000)
+        let indefinite=Session(started:t,end:nil,origin:.manual,keepDisplay:false)
+        let timed=Session(started:t,end:t.addingTimeInterval(125),origin:.manual,keepDisplay:false)
+        func publishes(_ visible:Bool,_ show:Bool,_ short:Bool,_ session:Session?,_ previous:Double,_ current:Double)->Bool {
+            TickWork.publishesClock(menuVisible:visible,showTime:show,shortTime:short,session:session,previous:t.addingTimeInterval(previous),current:t.addingTimeInterval(current))
+        }
+        XCTAssertFalse(publishes(false,true,false,nil,0,1))
+        XCTAssertFalse(publishes(false,true,false,indefinite,0,1))
+        XCTAssertFalse(publishes(false,false,false,timed,0,1))
+        XCTAssertTrue(publishes(true,false,true,nil,0,1))
+        XCTAssertTrue(publishes(false,true,false,timed,0,1))
+        XCTAssertFalse(publishes(false,true,true,timed,0,1))
+        XCTAssertTrue(publishes(false,true,true,timed,5,6))
+        XCTAssertTrue(publishes(false,true,true,timed,65,66))
+        XCTAssertTrue(publishes(false,true,true,timed,124,125))
+    }
+    func testIdleWorkNeverSkipsActiveSessionOrEnabledRule() {
+        let t=Date(timeIntervalSinceReferenceDate:1000)
+        let session=Session(started:t,end:nil,origin:.manual,keepDisplay:false)
+        var disabled=Trigger();disabled.enabled=false
+        XCTAssertFalse(TickWork.needsRuleEnvironment([]))
+        XCTAssertFalse(TickWork.needsRuleEnvironment([disabled]))
+        XCTAssertTrue(TickWork.needsRuleEnvironment([disabled,Trigger()]))
+        XCTAssertFalse(TickWork.needsPowerCheck(session:nil,hasEnabledRules:false))
+        XCTAssertTrue(TickWork.needsPowerCheck(session:session,hasEnabledRules:false))
+        XCTAssertTrue(TickWork.needsPowerCheck(session:nil,hasEnabledRules:true))
+    }
     func testIndefinite() { let s = Session(started: now, end: nil, origin: .manual, keepDisplay: true); XCTAssertNil(s.remaining(at: now)); XCTAssertFalse(s.expired(at: now)) }
     func testTrigger() {
         var t = Trigger(); t.value = "com.example.app"
