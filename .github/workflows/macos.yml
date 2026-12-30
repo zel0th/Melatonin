@@ -1,4 +1,4 @@
-name: Melatonin native macOS build
+name: Melatonin 0.1.4 native menu collapse QA
 on:
   push:
     branches: [main, codex/menu-collapse-0.1.4]
