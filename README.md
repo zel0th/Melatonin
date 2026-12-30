@@ -1,5 +1,7 @@
 # Melatonin
 
+<img src="docs/icon-preview.svg" alt="Melatonin capsule icon preview" width="96">
+
 **Русский** · [English below](#english)
 
 Утилита для macOS с нативным меню и настройками на SwiftUI. Управление сеансами предотвращения сна, триггеры, горячие клавиши и безопасное извлечение выбранных внешних томов перед сном. Независимый проект, не использует исходный код Amphetamine или Jettison.
@@ -12,6 +14,8 @@
 - Горячие клавиши через публичный API Carbon, запуск при входе через ServiceManagement, автоматическая светлая/тёмная тема.
 - Опциональный встроенный модуль управления дисками (отключён по умолчанию, отдельный SwiftPM target `MelatoninDisks`): явно выбранные внешние локальные тома: безопасное размонтирование без force перед сном, опционально при выключении экрана; повторное подключение по UUID после пробуждения. USB/Thunderbolt и другие физические шины проверяются по данным системы. Неизвестные/виртуальные/системные тома исключаются.
 - Опциональная периодическая активность только на чтение выбранного файла.
+- Меню строки состояния раскрывается вниз; при нехватке высоты верхний блок управления сеансом остаётся видимым, а нижняя часть прокручивается.
+- Собственный значок приложения: двухцветная капсула на фоне вечернего градиента. Иконка состояния в строке меню сохраняет прежнюю настройку.
 - Русская и английская локализации.
 
 ### Локальная автоматизация
@@ -42,7 +46,7 @@
 
 ## English
 
-Melatonin is an independent open-source macOS menu bar utility combining timed, indefinite and app-lifetime awake sessions, conditional triggers, keyboard shortcuts, optional drive activity, and safe unmount/remount of explicitly selected external local volumes. Resizable and full-screen native SwiftUI settings, English and Russian localization, system appearance, local statistics, no telemetry. Optional drive-management module is disabled by default (separate SwiftPM target).
+Melatonin is an independent open-source macOS menu bar utility combining timed, indefinite and app-lifetime awake sessions, conditional triggers, keyboard shortcuts, optional drive activity, and safe unmount/remount of explicitly selected external local volumes. Resizable and full-screen native SwiftUI settings, English and Russian localization, system appearance, local statistics, no telemetry. Optional drive-management module is disabled by default (separate SwiftPM target). The status menu expands downward and scrolls its body when vertical space is limited, keeping the session control header pinned. A distinct two-tone capsule app icon uses native ICNS sizes; the existing configurable menu-bar status glyph stays unchanged.
 
 This is a **preview**, not a claim of full equivalence or physical sleep/eject verification. No forced unmount, root helper, internal or system disks, or bypass of macOS closed-lid and security policy. Busy volumes remain mounted. Test with disposable media first. Before disconnecting a cable, eject the whole physical disk using macOS; unmounting one sibling volume is insufficient. A timed-out or unverified operation is marked unknown and cannot retry automatically until the user checks it. Remount receipts bind to the same attached IOKit media and do not survive restart. Unsupported, ambiguous, or unknown disks fail closed. Network shares and Time Machine are not automated in this preview. Build and unit-test with SwiftPM; package using the included script on a macOS ARM64 host. CI builds with Xcode 27. Preview binary is ad hoc signed, not notarized. MIT.
 

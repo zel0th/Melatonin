@@ -1,27 +1,94 @@
 import AppKit
 import CoreGraphics
 import Foundation
-let root=URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("AppIcon.iconset")
-try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
-let variants=[(16,1),(16,2),(32,1),(32,2),(128,1),(128,2),(256,1),(256,2),(512,1),(512,2)]
-for (size,scale) in variants {
-    let n=size*scale
-    let ctx=CGContext(data:nil,width:n,height:n,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.scaleBy(x:CGFloat(n)/1024,y:CGFloat(n)/1024)
-    let rect=CGRect(x:75,y:75,width:874,height:874)
-    let path=CGPath(roundedRect:rect,cornerWidth:200,cornerHeight:200,transform:nil)
-    ctx.addPath(path);ctx.clip()
-    let colors=[CGColor(red:0.065,green:0.13,blue:0.27,alpha:1),CGColor(red:0.25,green:0.32,blue:0.60,alpha:1)] as CFArray
-    let g=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),colors:colors,locations:[0,1])!
-    ctx.drawLinearGradient(g,start:CGPoint(x:75,y:75),end:CGPoint(x:949,y:949),options:[])
-    // Original crescent and horizon motif.
+
+// Original Melatonin icon: a two-piece capsule against a twilight gradient.
+// Draw each native iconset resolution directly; do not reuse any third-party art.
+guard CommandLine.arguments.count == 2 else {
+    fatalError("Usage: swift scripts/icon.swift <output-directory>")
+}
+let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("AppIcon.iconset")
+try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+let variants = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)]
+let space = CGColorSpace(name: CGColorSpace.sRGB)!
+func color(_ r:CGFloat, _ g:CGFloat, _ b:CGFloat, _ a:CGFloat = 1) -> CGColor {
+    CGColor(red:r, green:g, blue:b, alpha:a)
+}
+func gradient(_ colors:[CGColor], _ locations:[CGFloat]) -> CGGradient {
+    CGGradient(colorsSpace:space, colors:colors as CFArray, locations:locations)!
+}
+
+for (size, scale) in variants {
+    let n = size * scale
+    let ctx = CGContext(data:nil, width:n, height:n, bitsPerComponent:8,
+                        bytesPerRow:0, space:space,
+                        bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.clear(CGRect(x:0,y:0,width:CGFloat(n),height:CGFloat(n)))
+    ctx.scaleBy(x:CGFloat(n)/1024, y:CGFloat(n)/1024)
+    ctx.setAllowsAntialiasing(true)
+    ctx.setShouldAntialias(true)
+    let square = CGRect(x:75, y:75, width:874, height:874)
+    let squarePath = CGPath(roundedRect:square, cornerWidth:200, cornerHeight:200, transform:nil)
+    ctx.addPath(squarePath)
+    ctx.clip()
+    ctx.drawLinearGradient(gradient([
+        color(0.070,0.115,0.245), color(0.232,0.222,0.480), color(0.455,0.290,0.625)
+    ], [0,0.48,1]), start:CGPoint(x:150,y:90), end:CGPoint(x:900,y:970), options:[])
+    ctx.drawRadialGradient(gradient([
+        color(0.91,0.76,1,0.30), color(0.74,0.52,0.95,0)
+    ], [0,1]), startCenter:CGPoint(x:822,y:883), startRadius:0,
+       endCenter:CGPoint(x:822,y:883), endRadius:650, options:[])
+    ctx.setStrokeColor(color(0.94,0.87,1,0.38))
+    ctx.setLineWidth(4)
+    ctx.addPath(CGPath(roundedRect:square.insetBy(dx:3,dy:3),cornerWidth:197,cornerHeight:197,transform:nil))
+    ctx.strokePath()
+
+    // A distinct, glossy, diagonally oriented capsule: pearl + warm amber.
     ctx.saveGState()
-    let moon=CGMutablePath();moon.addEllipse(in:CGRect(x:278,y:390,width:440,height:440));moon.addEllipse(in:CGRect(x:448,y:510,width:390,height:390))
-    ctx.addPath(moon);ctx.clip(using:.evenOdd);ctx.setFillColor(CGColor(red:0.91,green:0.95,blue:1,alpha:1));ctx.fill(CGRect(x:278,y:390,width:440,height:440));ctx.restoreGState()
-    ctx.setStrokeColor(CGColor(red:0.67,green:0.83,blue:1,alpha:1));ctx.setLineWidth(32);ctx.setLineCap(.round)
-    let drive=CGPath(roundedRect:CGRect(x:250,y:218,width:524,height:120),cornerWidth:52,cornerHeight:52,transform:nil);ctx.addPath(drive);ctx.strokePath()
-    ctx.setFillColor(CGColor(red:0.43,green:0.87,blue:0.66,alpha:1));ctx.fillEllipse(in:CGRect(x:672,y:260,width:30,height:30))
-    let rep=NSBitmapImageRep(cgImage:ctx.makeImage()!)
-    let suffix=scale==2 ? "@2x":""
-    try rep.representation(using:.png,properties:[:])!.write(to:root.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
+    ctx.translateBy(x:512, y:512)
+    ctx.rotate(by:CGFloat.pi * 33/180)
+    let capsule = CGRect(x:-315, y:-145, width:630, height:290)
+    let capsulePath = CGPath(roundedRect:capsule, cornerWidth:145, cornerHeight:145, transform:nil)
+    // Vector shadow in design coordinates, so even 16 px assets use the
+    // same proportional shadow instead of a device-space blur.
+    for spread in stride(from:28, through:0, by:-2) {
+        let s=CGFloat(spread)
+        let shadow=capsule.offsetBy(dx:0,dy:-25).insetBy(dx:-s,dy:-s)
+        ctx.setFillColor(color(0.02,0.015,0.07,0.035 + (28-s)/28*0.045))
+        ctx.addPath(CGPath(roundedRect:shadow,cornerWidth:145+s,cornerHeight:145+s,transform:nil))
+        ctx.fillPath()
+    }
+
+    ctx.saveGState()
+    ctx.addPath(capsulePath)
+    ctx.clip()
+    let bottom = CGPoint(x:0,y:-145), top = CGPoint(x:0,y:145)
+    ctx.drawLinearGradient(gradient([
+        color(0.62,0.57,0.65), color(0.95,0.92,0.91), color(1,0.995,0.955)
+    ], [0,0.40,1]), start:bottom,end:top,options:[])
+    ctx.saveGState()
+    ctx.clip(to:CGRect(x:0,y:-146,width:316,height:292))
+    ctx.drawLinearGradient(gradient([
+        color(0.72,0.35,0.045), color(0.98,0.62,0.17), color(1,0.84,0.42)
+    ], [0,0.42,1]), start:bottom,end:top,options:[])
+    ctx.restoreGState()
+    // A fine overlap seam, kept readable without the scored-tablet motif.
+    ctx.setFillColor(color(0.33,0.18,0.16,0.46))
+    ctx.fill(CGRect(x:-3,y:-145,width:6,height:290))
+    ctx.setFillColor(color(1,0.95,0.75,0.62))
+    ctx.fill(CGRect(x:3,y:-145,width:3,height:290))
+    ctx.restoreGState()
+    ctx.setStrokeColor(color(1,0.95,0.82,0.56))
+    ctx.setLineWidth(4)
+    ctx.addPath(CGPath(roundedRect:capsule.insetBy(dx:3,dy:3),cornerWidth:142,cornerHeight:142,transform:nil))
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    let rep = NSBitmapImageRep(cgImage:ctx.makeImage()!)
+    guard rep.pixelsWide == n, rep.pixelsHigh == n, rep.hasAlpha,
+          let png = rep.representation(using:.png,properties:[:]) else {
+        fatalError("Invalid icon representation at \(n) px")
+    }
+    let suffix = scale == 2 ? "@2x" : ""
+    try png.write(to:root.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
 }

@@ -8,12 +8,15 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
-ditto -x -k dist/Melatonin-0.1.2-macOS-arm64.zip "$TMP"
+ditto -x -k dist/Melatonin-0.1.3-macOS-arm64.zip "$TMP"
 APP="$TMP/Melatonin.app"
 BIN="$APP/Contents/MacOS/Melatonin"
 test -x "$BIN"
 test "$(lipo -archs "$BIN")" = arm64
 test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = com.zel0th.Melatonin
+test "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = 0.1.3
+test "$(plutil -extract CFBundleIconFile raw "$APP/Contents/Info.plist")" = AppIcon
+test -s "$APP/Contents/Resources/AppIcon.icns"
 codesign --verify --strict --verbose=2 "$APP"
 # Fresh user preferences on the hosted runner, no attached test discs, no sleep request.
 # Exercise the packaged app's real entry point, not just library tests.

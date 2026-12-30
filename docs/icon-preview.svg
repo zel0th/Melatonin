@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="150" y1="934" x2="900" y2="54">
+      <stop stop-color="#121D3E"/><stop offset=".48" stop-color="#3B397A"/><stop offset="1" stop-color="#744A9F"/>
+    </linearGradient>
+    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="822" cy="141" r="650">
+      <stop stop-color="#E8C2FF" stop-opacity=".3"/><stop offset="1" stop-color="#BD85F2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="0" y1="145" x2="0" y2="-145">
+      <stop stop-color="#9E91A6"/><stop offset=".4" stop-color="#F2EBE8"/><stop offset="1" stop-color="#FFFEF4"/>
+    </linearGradient>
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="0" y1="145" x2="0" y2="-145">
+      <stop stop-color="#B8590B"/><stop offset=".42" stop-color="#FA9E2B"/><stop offset="1" stop-color="#FFD66B"/>
+    </linearGradient>
+    <clipPath id="square"><rect x="75" y="75" width="874" height="874" rx="200"/></clipPath>
+    <clipPath id="capsule"><rect x="-315" y="-145" width="630" height="290" rx="145"/></clipPath>
+    <filter id="shadow" x="-.2" width="1.4" y="-.4" height="1.8"><feGaussianBlur stdDeviation="18"/></filter>
+  </defs>
+  <g clip-path="url(#square)">
+    <rect x="75" y="75" width="874" height="874" fill="url(#sky)"/>
+    <rect x="75" y="75" width="874" height="874" fill="url(#light)"/>
+    <rect x="78" y="78" width="868" height="868" rx="197" fill="none" stroke="#F0DEFF" stroke-opacity=".38" stroke-width="4"/>
+    <g transform="translate(512 512) rotate(-33)">
+      <rect x="-315" y="-118" width="630" height="290" rx="145" fill="#050412" fill-opacity=".62" filter="url(#shadow)"/>
+      <rect x="-315" y="-145" width="630" height="290" rx="145" fill="url(#pearl)"/>
+      <g clip-path="url(#capsule)">
+        <rect x="0" y="-145" width="315" height="290" fill="url(#amber)"/>
+        <rect x="-3" y="-145" width="6" height="290" fill="#542E29" opacity=".46"/>
+        <rect x="3" y="-145" width="3" height="290" fill="#FFF2BF" opacity=".62"/>
+      </g>
+      <rect x="-312" y="-142" width="624" height="284" rx="142" fill="none" stroke="#FFF2D1" opacity=".56" stroke-width="4"/>
+    </g>
+  </g>
+</svg>

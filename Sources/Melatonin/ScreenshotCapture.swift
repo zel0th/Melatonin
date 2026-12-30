@@ -129,13 +129,98 @@ import Darwin
         try await shot(Panel(model:model).environmentObject(model.disks), name:"menu-app-session", size:NSSize(width:310,height:440),title:"Melatonin",directory:dir, menu:true)
         model.setFixtureAppSessionName(nil)
         model.session=priorSession
+        try await verifyMenuExpansion(model:model,directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.session).environmentObject(model.disks).background(SettingsWindowBridge()),name:"settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         model.disks.enableModule(true)
         try await shot(SettingsScreen(model:model,initialSection:.extensions).environmentObject(model.disks).background(SettingsWindowBridge()),name:"extensions",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.statistics).environmentObject(model.disks).background(SettingsWindowBridge()),name:"statistics",size:NSSize(width:1000,height:900),title:L("settings"),directory:dir)
     }
-    enum CaptureError:Error { case missingDirectory, emptyImage, missingWindow, wrongWindowStyle }
-    private func shot<V:View>(_ root:V,name:String,size:NSSize,title:String,directory:URL,menu:Bool=false) async throws {
+    enum CaptureError:Error {
+        case missingDirectory, emptyImage, missingWindow, wrongWindowStyle, menuGeometry(String)
+    }
+
+    /// Exercise actual SwiftUI disclosure state with the production anchor view
+    /// hosted in a real NSWindow. No mouse/AX automation or changes to user data.
+    /// MenuBarExtra's private host is not introspected.
+    private func verifyMenuExpansion(model:Model,directory:URL) async throws {
+        window?.close()
+        let previousSession=model.session, previousHistory=model.history
+        let previousDisks=model.disks.moduleEnabled
+        model.session=nil; model.history=[]
+        model.disks.enableModule(true)
+        defer {
+            model.session=previousSession; model.history=previousHistory
+            model.disks.enableModule(previousDisks)
+        }
+        guard let screen=NSScreen.main ?? NSScreen.screens.first else {
+            throw CaptureError.menuGeometry("no screen")
+        }
+        let disclosure=PanelDisclosure()
+        let root=Panel(model:model,anchorsWindow:true,disclosure:disclosure)
+            .environmentObject(model.disks)
+            .background(Color(nsColor:NSColor.windowBackgroundColor))
+        let w=NSWindow(contentRect:NSRect(x:screen.visibleFrame.minX+20,y:screen.visibleFrame.minY+20,width:310,height:320),
+                       styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        w.isReleasedWhenClosed=false; w.title="Melatonin"; w.appearance=NSAppearance(named:.aqua)
+        let host=NSHostingView(rootView:root)
+        w.contentView=host; window=w
+        let top=screen.visibleFrame.maxY-8
+        w.setFrameOrigin(NSPoint(x:screen.visibleFrame.minX+20,y:top-w.frame.height))
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        try await Task.sleep(nanoseconds:500_000_000)
+        try await fitMenuWindow(host,w)
+        let base=w.frame
+        guard abs(base.maxY-top)<2 else {throw CaptureError.menuGeometry("initial top: \(base.maxY), expected \(top)")}
+        try saveWindow(w,name:"menu-collapsed",directory:directory)
+
+        disclosure.custom=true
+        try await fitMenuWindow(host,w)
+        let other=w.frame
+        guard abs(other.maxY-base.maxY)<2,other.height>base.height+8,other.minY<base.minY-8 else {
+            throw CaptureError.menuGeometry("other disclosure: \(base) -> \(other)")
+        }
+        try saveWindow(w,name:"menu-other-expanded",directory:directory)
+
+        disclosure.disks=true
+        try await fitMenuWindow(host,w)
+        let both=w.frame
+        // On a short real display this second disclosure can consume the last
+        // available height and scroll. It must never move the original top.
+        guard abs(both.maxY-base.maxY)<2,both.height>=other.height-1,
+              both.minY>=screen.visibleFrame.minY-2 else {
+            throw CaptureError.menuGeometry("disk disclosure: \(other) -> \(both)")
+        }
+        try saveWindow(w,name:"menu-disks-expanded",directory:directory)
+        print("PASS native hosted menu kept the top edge: collapsed \(base.height), custom \(other.height), both \(both.height) points; top \(both.maxY)")
+
+        // A deliberately constrained height exercises the same ScrollView path
+        // without assuming the hosted runner has a physically small display.
+        let smallDisclosure=PanelDisclosure()
+        smallDisclosure.custom=true; smallDisclosure.disks=true
+        try await shot(Panel(model:model,disclosure:smallDisclosure,fixtureHeightLimit:260)
+            .environmentObject(model.disks),name:"menu-small-display",size:NSSize(width:310,height:260),
+            title:"Melatonin",directory:directory,menu:true,maximumMenuContentHeight:262)
+        print("PASS constrained menu body scrolls within 260-point content height")
+    }
+    private func fitMenuWindow<V:View>(_ host:NSHostingView<V>,_ w:NSWindow) async throws {
+        for _ in 0..<3 {
+            try await Task.sleep(nanoseconds:220_000_000)
+            host.layoutSubtreeIfNeeded()
+            let fitted=host.fittingSize
+            guard fitted.height.isFinite, fitted.height>20 else {throw CaptureError.menuGeometry("invalid ideal height: \(fitted)")}
+            let size=w.frameRect(forContentRect:NSRect(origin:.zero,size:NSSize(width:310,height:fitted.height))).size
+            if abs(w.frame.height-size.height)>0.5 {
+                // Deliberately simulate a centered resize. The real production
+                // anchor must restore the previously observed upper edge.
+                let old=w.frame
+                w.setFrame(NSRect(x:old.minX,y:old.midY-size.height/2,width:size.width,height:size.height),display:true)
+            }
+        }
+        try await Task.sleep(nanoseconds:300_000_000)
+        host.layoutSubtreeIfNeeded()
+    }
+    private func shot<V:View>(_ root:V,name:String,size:NSSize,title:String,directory:URL,menu:Bool=false,maximumMenuContentHeight:CGFloat?=nil) async throws {
         window?.close()
         let w=NSWindow(contentRect:NSRect(origin:.zero,size:size),
                        styleMask:menu ? [.titled,.closable] : [.titled,.closable,.miniaturizable,.resizable],
@@ -157,9 +242,24 @@ import Darwin
         NSApp.activate(ignoringOtherApps:true)
         try await Task.sleep(nanoseconds:800_000_000)
         host.layoutSubtreeIfNeeded()
-        if !menu {
+        if menu {
+            // Scroll content adopts its measured natural height after the first
+            // layout pass, so use the settled SwiftUI fitting size for captures.
+            let fitted=host.fittingSize
+            if fitted.height>20 && fitted.height<1200 {
+                w.setContentSize(NSSize(width:size.width,height:fitted.height))
+                try await Task.sleep(nanoseconds:300_000_000)
+                host.layoutSubtreeIfNeeded()
+            }
+            if let limit=maximumMenuContentHeight,let content=w.contentView,content.bounds.height>limit {
+                throw CaptureError.menuGeometry("constrained content: \(content.bounds.height) > \(limit)")
+            }
+        } else {
             guard w.styleMask.contains(.resizable),w.collectionBehavior.contains(.fullScreenPrimary) else {throw CaptureError.wrongWindowStyle}
         }
+        try saveWindow(w,name:name,directory:directory)
+    }
+    private func saveWindow(_ w:NSWindow,name:String,directory:URL) throws {
         // Render real AppKit/SwiftUI view hierarchy; no screen recording or surrounding desktop pixels.
         guard let content=w.contentView,
               let rep=content.bitmapImageRepForCachingDisplay(in:content.bounds) else {throw CaptureError.missingWindow}
