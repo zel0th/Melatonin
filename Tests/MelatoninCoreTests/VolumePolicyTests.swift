@@ -41,3 +41,24 @@ final class VolumePolicyTests:XCTestCase {
         XCTAssertEqual(NetworkUnmountGate.perform(expected:replacement,snapshot:{current},apply:{_ in .notDispatched}),.skipped)
     }
 }
+
+extension VolumePolicyTests {
+    func testBootableExfatRequiresSeparateProvenInternalStartup() {
+        func allowed(_ fs:String?="exfat",_ parent:String?="disk7",_ external:Bool=true,
+                     _ verified:Bool=true,_ startup:Bool=true,_ stores:[String]?=["disk0"])->Bool {
+            BootableDataVolumePolicy.permits(fileSystem:fs,targetParent:parent,
+                targetIsExternalPhysicalPartition:external,parentIsVerifiedExternalPhysical:verified,
+                startupIsInternal:startup,startupPhysicalStoreParents:stores)
+        }
+        XCTAssertTrue(allowed())
+        XCTAssertFalse(allowed("apfs"))
+        XCTAssertFalse(allowed("msdos"))
+        XCTAssertFalse(allowed("exfat",nil))
+        XCTAssertFalse(allowed("exfat","disk7",false))
+        XCTAssertFalse(allowed("exfat","disk7",true,false))
+        XCTAssertFalse(allowed("exfat","disk7",true,true,false))
+        XCTAssertFalse(allowed("exfat","disk7",true,true,true,nil))
+        XCTAssertFalse(allowed("exfat","disk7",true,true,true,[]))
+        XCTAssertFalse(allowed("exfat","disk7",true,true,true,["disk0","disk7"]))
+    }
+}

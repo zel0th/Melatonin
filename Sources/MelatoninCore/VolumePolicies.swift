@@ -67,3 +67,18 @@ public enum NetworkUnmountGate {
         }
     }
 }
+
+/// diskutil's Bootable flag alone also occurs on external ExFAT data sticks.
+/// Relax it only when the target is proven to be a separate external physical
+/// ExFAT partition and every current startup physical store is proven internal.
+public enum BootableDataVolumePolicy {
+    public static func permits(fileSystem:String?, targetParent:String?, targetIsExternalPhysicalPartition:Bool,
+                               parentIsVerifiedExternalPhysical:Bool, startupIsInternal:Bool,
+                               startupPhysicalStoreParents:[String]?) -> Bool {
+        guard fileSystem?.lowercased()=="exfat",let targetParent,!targetParent.isEmpty,
+              targetIsExternalPhysicalPartition,parentIsVerifiedExternalPhysical,startupIsInternal,
+              let startupPhysicalStoreParents,!startupPhysicalStoreParents.isEmpty,
+              startupPhysicalStoreParents.allSatisfy({!$0.isEmpty && $0 != targetParent}) else{return false}
+        return true
+    }
+}

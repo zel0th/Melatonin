@@ -68,7 +68,36 @@ final class DiskService: @unchecked Sendable {
         guard let id = uuid(dict), let bsd = DADiskGetBSDName(disk), let media = mediaID(disk) else { return nil }
         return MediaIdentity(uuid: id, bsd: String(cString: bsd), registryID: media)
     }
-    private func volume(_ d: [String: Any], da: [String: Any], id: MediaIdentity) -> Volume {
+    private func bootableDataVolumeIsSeparate(_ target:[String:Any],externalPhysical:Bool,deadline:Date) -> Bool {
+        guard externalPhysical, (target["FilesystemType"] as? String)?.lowercased()=="exfat",
+              target["WholeDisk"] as? Bool == false,
+              let targetParent=target["ParentWholeDisk"] as? String,!targetParent.isEmpty else{return false}
+        func boundedInfo(_ id:String)->[String:Any]? {
+            let time=deadline.timeIntervalSinceNow
+            guard time>0.15 else{return nil}
+            return info(id,timeout:min(2,time))
+        }
+        guard let parent=boundedInfo(targetParent),
+              parent["DeviceIdentifier"] as? String == targetParent,
+              parent["WholeDisk"] as? Bool == true,
+              parent["Internal"] as? Bool == false,
+              ["usb","thunderbolt","firewire","secure digital","sd"].contains((parent["BusProtocol"] as? String ?? "").lowercased()),
+              let root=boundedInfo("/"),root["Internal"] as? Bool == true,
+              let stores=root["APFSPhysicalStores"] as? [[String:Any]],!stores.isEmpty,stores.count<=8 else{return false}
+        var storeParents:[String]=[]
+        for store in stores {
+            guard let storeID=store["APFSPhysicalStore"] as? String,
+                  let physical=boundedInfo(storeID),physical["DeviceIdentifier"] as? String==storeID,
+                  physical["Internal"] as? Bool==true,
+                  let whole=physical["ParentWholeDisk"] as? String,!whole.isEmpty else{return false}
+            storeParents.append(whole)
+        }
+        return BootableDataVolumePolicy.permits(fileSystem:target["FilesystemType"] as? String,targetParent:targetParent,
+            targetIsExternalPhysicalPartition:externalPhysical,parentIsVerifiedExternalPhysical:true,
+            startupIsInternal:true,startupPhysicalStoreParents:storeParents)
+    }
+    private func volume(_ d: [String: Any], da: [String: Any], id: MediaIdentity,
+                        deadline:Date = Date().addingTimeInterval(6)) -> Volume {
         let name = da[kDADiskDescriptionVolumeNameKey as String] as? String ?? id.uuid
         let mount = path(da)
         let bad = Volume(id:id.uuid,name:name,mountPath:mount,external:false,physical:false,local:false,protected:true)
@@ -82,8 +111,12 @@ final class DiskService: @unchecked Sendable {
         let role = (d["APFSVolumeRole"] as? String ?? "").lowercased()
         let roles = (d["APFSVolumeRoles"] as? [String] ?? []).map { $0.lowercased() }
         let excluded = ["system","data","preboot","recovery","vm","update","backup"]
-        let protected = mount == "/" || excluded.contains(role) || roles.contains(where: { excluded.contains($0) }) || d["Bootable"] as? Bool == true
         let local = da[kDADiskDescriptionVolumeNetworkKey as String] as? Bool == false
+        let explicitBootable = d["Bootable"] as? Bool == true
+        let intrinsicProtection = mount == "/" || excluded.contains(role) || roles.contains(where: { excluded.contains($0) })
+        let separateDataPartition = !intrinsicProtection && explicitBootable &&
+            bootableDataVolumeIsSeparate(d,externalPhysical:external && physicalBus && local,deadline:deadline)
+        let protected = intrinsicProtection || (explicitBootable && !separateDataPartition)
         return Volume(id: id.uuid, name:name,mountPath:mount,external:external,physical:physicalBus,local:local,protected:protected)
     }
     private struct Attached {
@@ -127,7 +160,7 @@ final class DiskService: @unchecked Sendable {
         let time = deadline.timeIntervalSinceNow
         guard time > 0, let d = info(one.identity.bsd, timeout: min(2,time)),
               let again = description(one.disk), identity(one.disk,again) == one.identity else { return nil }
-        return [IdentifiedVolume(identity:one.identity,volume:volume(d,da:again,id:one.identity))]
+        return [IdentifiedVolume(identity:one.identity,volume:volume(d,da:again,id:one.identity,deadline:deadline))]
     }
     func discover() -> [Volume] {
         guard let session = DASessionCreate(kCFAllocatorDefault), let all = attached(session) else { return [] }
