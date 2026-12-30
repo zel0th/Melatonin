@@ -1,10 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="150" y1="934" x2="900" y2="54">
-      <stop stop-color="#121D3E"/><stop offset=".48" stop-color="#3B397A"/><stop offset="1" stop-color="#744A9F"/>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="120" y1="914" x2="905" y2="99">
+      <stop stop-color="#0E143E"/><stop offset=".52" stop-color="#252D91"/><stop offset="1" stop-color="#54209C"/>
     </linearGradient>
-    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="822" cy="141" r="650">
-      <stop stop-color="#E8C2FF" stop-opacity=".3"/><stop offset="1" stop-color="#BD85F2" stop-opacity="0"/>
+    <radialGradient id="blue" gradientUnits="userSpaceOnUse" cx="170" cy="144" r="665">
+      <stop stop-color="#1FADFA" stop-opacity=".70"/><stop offset=".42" stop-color="#1C69FC" stop-opacity=".34"/><stop offset="1" stop-color="#1C57F2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="magenta" gradientUnits="userSpaceOnUse" cx="890" cy="854" r="660">
+      <stop stop-color="#E63CB8" stop-opacity=".63"/><stop offset=".48" stop-color="#B02BD4" stop-opacity=".34"/><stop offset="1" stop-color="#9421D1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="855" cy="129" r="455">
+      <stop stop-color="#BDA1FF" stop-opacity=".26"/><stop offset="1" stop-color="#A173F7" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="0" y1="145" x2="0" y2="-145">
       <stop stop-color="#9E91A6"/><stop offset=".4" stop-color="#F2EBE8"/><stop offset="1" stop-color="#FFFEF4"/>
@@ -18,8 +24,10 @@
   </defs>
   <g clip-path="url(#square)">
     <rect x="75" y="75" width="874" height="874" fill="url(#sky)"/>
+    <rect x="75" y="75" width="874" height="874" fill="url(#blue)"/>
+    <rect x="75" y="75" width="874" height="874" fill="url(#magenta)"/>
     <rect x="75" y="75" width="874" height="874" fill="url(#light)"/>
-    <rect x="78" y="78" width="868" height="868" rx="197" fill="none" stroke="#F0DEFF" stroke-opacity=".38" stroke-width="4"/>
+    <rect x="78" y="78" width="868" height="868" rx="197" fill="none" stroke="#DBE0FF" stroke-opacity=".28" stroke-width="4"/>
     <g transform="translate(512 512) rotate(-33)">
       <rect x="-315" y="-118" width="630" height="290" rx="145" fill="#050412" fill-opacity=".62" filter="url(#shadow)"/>
       <rect x="-315" y="-145" width="630" height="290" rx="145" fill="url(#pearl)"/>

@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Original Melatonin icon: a two-piece capsule against a twilight gradient.
+// Original Melatonin icon: pearl-and-amber capsule over a luminous indigo gradient.
 // Draw each native iconset resolution directly; do not reuse any third-party art.
 guard CommandLine.arguments.count == 2 else {
     fatalError("Usage: swift scripts/icon.swift <output-directory>")
@@ -32,13 +32,23 @@ for (size, scale) in variants {
     ctx.addPath(squarePath)
     ctx.clip()
     ctx.drawLinearGradient(gradient([
-        color(0.070,0.115,0.245), color(0.232,0.222,0.480), color(0.455,0.290,0.625)
-    ], [0,0.48,1]), start:CGPoint(x:150,y:90), end:CGPoint(x:900,y:970), options:[])
+        color(0.055,0.080,0.245), color(0.145,0.175,0.570), color(0.330,0.125,0.610)
+    ], [0,0.52,1]), start:CGPoint(x:120,y:110), end:CGPoint(x:905,y:925), options:[])
+    // Broad, soft light fields add depth without imitating another app's
+    // emblem, or introducing texture that becomes noise at small sizes.
     ctx.drawRadialGradient(gradient([
-        color(0.91,0.76,1,0.30), color(0.74,0.52,0.95,0)
-    ], [0,1]), startCenter:CGPoint(x:822,y:883), startRadius:0,
-       endCenter:CGPoint(x:822,y:883), endRadius:650, options:[])
-    ctx.setStrokeColor(color(0.94,0.87,1,0.38))
+        color(0.120,0.680,0.980,0.70), color(0.110,0.410,0.990,0.34), color(0.110,0.340,0.950,0)
+    ], [0,0.42,1]), startCenter:CGPoint(x:170,y:880), startRadius:0,
+       endCenter:CGPoint(x:170,y:880), endRadius:665, options:[])
+    ctx.drawRadialGradient(gradient([
+        color(0.900,0.235,0.720,0.63), color(0.690,0.170,0.830,0.34), color(0.580,0.130,0.820,0)
+    ], [0,0.48,1]), startCenter:CGPoint(x:890,y:170), startRadius:0,
+       endCenter:CGPoint(x:890,y:170), endRadius:660, options:[])
+    ctx.drawRadialGradient(gradient([
+        color(0.740,0.630,1,0.26), color(0.630,0.450,0.970,0)
+    ], [0,1]), startCenter:CGPoint(x:855,y:895), startRadius:0,
+       endCenter:CGPoint(x:855,y:895), endRadius:455, options:[])
+    ctx.setStrokeColor(color(0.86,0.88,1,0.28))
     ctx.setLineWidth(4)
     ctx.addPath(CGPath(roundedRect:square.insetBy(dx:3,dy:3),cornerWidth:197,cornerHeight:197,transform:nil))
     ctx.strokePath()

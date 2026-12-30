@@ -19,6 +19,9 @@ struct MenuWindowAnchor: NSViewRepresentable {
         private var queued = false
         private var correctionHeight: CGFloat?
         private var correctionCount = 0
+        private var redrawQueued = false
+        private var lastFrameSize: NSSize?
+        private var generation = 0
 
         init(onAvailableHeight: @escaping (CGFloat) -> Void) {
             self.onAvailableHeight = onAvailableHeight
@@ -30,10 +33,14 @@ struct MenuWindowAnchor: NSViewRepresentable {
         override func viewWillMove(toWindow newWindow:NSWindow?) {
             super.viewWillMove(toWindow:newWindow)
             NotificationCenter.default.removeObserver(self)
+            generation += 1
+            queued = false
+            redrawQueued = false
             top = nil
             lastAvailableHeight = nil
             correctionHeight = nil
             correctionCount = 0
+            lastFrameSize = nil
         }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -51,6 +58,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
             lastAvailableHeight = nil
             correctionHeight = nil
             correctionCount = 0
+            lastFrameSize = nil
             enqueueGeometry()
         }
         @objc private func screenChanged(_ note:Notification) {
@@ -59,6 +67,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
             lastAvailableHeight = nil
             correctionHeight = nil
             correctionCount = 0
+            lastFrameSize = nil
             enqueueGeometry()
         }
         @objc private func geometryChanged(_ note:Notification) { enqueueGeometry() }
@@ -67,10 +76,28 @@ struct MenuWindowAnchor: NSViewRepresentable {
             queued = true
             // Coalesce AppKit's move + resize callbacks and let SwiftUI finish the
             // current layout pass first. No timers or idle polling.
+            let token=generation
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self,self.generation==token else { return }
                 self.queued = false
                 self.updateGeometry()
+            }
+        }
+        // A shrinking window can leave an obsolete backing/shadow outline if
+        // SwiftUI resizes and the anchor moves in the same display transaction.
+        // Refresh once after the final AppKit geometry has been applied. Do
+        // not touch shadows, layout or display in the idle state.
+        private func enqueueRedraw(for w:NSWindow) {
+            guard !redrawQueued else{return}
+            redrawQueued=true
+            let token=generation
+            DispatchQueue.main.async { [weak self,weak w] in
+                guard let self,self.generation==token else{return}
+                self.redrawQueued=false
+                guard let w,self.window===w,w.isVisible else{return}
+                w.contentView?.needsDisplay=true
+                w.displayIfNeeded()
+                w.invalidateShadow()
             }
         }
         private func updateGeometry() {
@@ -95,10 +122,17 @@ struct MenuWindowAnchor: NSViewRepresentable {
             }
             // If the system refuses a move, never enter a repeating geometry
             // negotiation at the same size. A new layout gets its own budget.
-            if abs(w.frame.minY-y)>0.5 && correctionCount<2 {
+            let size=w.frame.size
+            let sizeChanged=lastFrameSize.map{abs($0.height-size.height)>0.5 || abs($0.width-size.width)>0.5} ?? true
+            lastFrameSize=size
+            let needsMove=abs(w.frame.minY-y)>0.5 && correctionCount<2
+            if needsMove {
                 correctionCount+=1
-                w.setFrameOrigin(NSPoint(x:w.frame.minX,y:y))
+                // Commit the anchor and redraw in one non-animated frame
+                // change instead of a separate origin move during collapse.
+                w.setFrame(NSRect(x:w.frame.minX,y:y,width:size.width,height:size.height),display:true,animate:false)
             }
+            if sizeChanged || needsMove{enqueueRedraw(for:w)}
         }
     }
 }

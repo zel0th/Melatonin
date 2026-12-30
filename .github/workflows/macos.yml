@@ -1,7 +1,7 @@
 name: Melatonin native macOS build
 on:
   push:
-    branches: [main, feature/icon-menu-anchor-perf-0.1.3]
+    branches: [main, codex/menu-collapse-0.1.4]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -35,9 +35,9 @@ jobs:
         run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: melatonin-preview-0.1.3
+          name: melatonin-preview-0.1.4
           path: |
-            dist/Melatonin-0.1.3-macOS-arm64.zip
+            dist/Melatonin-0.1.4-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

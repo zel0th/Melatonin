@@ -9,6 +9,15 @@ final class MenuPanelGeometryTests: XCTestCase {
         XCTAssertEqual(origins, [586,480,404])
         for (origin,height) in zip(origins,heights) { XCTAssertEqual(origin + height, top) }
     }
+    func testExpandedAndCollapsedFramesRestoreOriginalTopAndBottom() {
+        let top=729.0
+        let cycle=[441.0,527.0,580.0,527.0,441.0]
+        for _ in 0..<10 {
+            let origins=cycle.map{MenuPanelGeometry.anchoredOriginY(top:top,frameHeight:$0)}
+            XCTAssertEqual(origins.first,origins.last)
+            for (origin,height) in zip(origins,cycle){XCTAssertEqual(origin+height,top)}
+        }
+    }
     func testSmallDisplayLimitsOnlyScrollableViewport() {
         let available = MenuPanelGeometry.contentHeight(top:440,screenBottom:30,chromeHeight:14)
         XCTAssertEqual(available,391)

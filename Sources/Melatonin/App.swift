@@ -54,6 +54,8 @@ func time(_ seconds:TimeInterval)->String {
 @MainActor final class PanelDisclosure:ObservableObject {
     @Published var custom=false
     @Published var disks=false
+    @Published var timer=true
+    @Published var options=true
 }
 private struct MenuBodyHeight:PreferenceKey {
     static let defaultValue:CGFloat=0
@@ -69,8 +71,6 @@ private struct MenuHeaderHeight:PreferenceKey {
     @SwiftUI.Environment(\.openWindow) private var openWindow
     @State private var length=30.0
     @State private var until=Date().addingTimeInterval(3600)
-    @State private var showTimer=true
-    @State private var showOptions=true
     @StateObject private var disclosure:PanelDisclosure
     @State private var confirmUnmount=false
     @State private var availableHeight:CGFloat=640
@@ -91,6 +91,21 @@ private struct MenuHeaderHeight:PreferenceKey {
                            maximumContentHeight:Double(limit),headerHeight:Double(headerHeight)))
     }
 
+    // Disclosure transitions change the native status-window frame. Apply a
+    // single synchronous, non-animated layout transaction so the compositor
+    // does not retain a previous larger window extent during collapse.
+    private func withoutResizeAnimation(_ binding:Binding<Bool>)->Binding<Bool> {
+        Binding(get:{binding.wrappedValue},set:{value in
+            var transaction=Transaction(animation:nil)
+            transaction.disablesAnimations=true
+            withTransaction(transaction){binding.wrappedValue=value}
+        })
+    }
+    private func updateWithoutResizeAnimation(_ update:()->Void) {
+        var transaction=Transaction(animation:nil)
+        transaction.disablesAnimations=true
+        withTransaction(transaction,update)
+    }
     private func row(_ title:String, action:@escaping ()->Void)->some View {
         Button(action:action) {
             HStack {T(title);Spacer()}.padding(.vertical,4).contentShape(Rectangle())
@@ -131,7 +146,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                         if let name=model.appSessionName {
                             Label(fmt("app.session.active",name),systemImage:"app").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        DisclosureGroup(isExpanded:$showTimer) {
+                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.timer)) {
                             VStack(alignment:.leading,spacing:8) {
                                 HStack {
                                     Slider(value:Binding(get:{length},set:{length=($0/5).rounded()*5}),in:5...720).accessibilityLabel(L("menu.custom.duration"))
@@ -146,7 +161,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                         } label: {
                             HStack {T("remaining").foregroundStyle(.secondary);Spacer();Text(s.remaining(at:model.now).map(time) ?? "∞").monospacedDigit()}
                         }.padding(9).background(.quaternary,in:RoundedRectangle(cornerRadius:8))
-                        DisclosureGroup(isExpanded:$showOptions) {
+                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.options)) {
                             VStack(alignment:.leading,spacing:8) {
                                 Toggle(L("keep.display"),isOn:Binding(get:{model.session?.keepDisplay ?? false},set:{model.setDisplay($0)})).toggleStyle(.switch).controlSize(.small)
                                 row("display.off"){model.turnDisplayOff()}
@@ -169,7 +184,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                         .accessibilityIdentifier("menu.start.minutes")
                     presets("hours",[1,2,3,4,6,8,12],factor:60,unit:"hr")
                         .accessibilityIdentifier("menu.start.hours")
-                    DisclosureGroup(isExpanded:$disclosure.custom) {
+                    DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.custom)) {
                         VStack(alignment:.leading,spacing:8) {
                             HStack {
                                 Stepper(value:$length,in:5...720,step:5) {Text("\(Int(length)) "+L("min")).monospacedDigit()}
@@ -187,7 +202,7 @@ private struct MenuHeaderHeight:PreferenceKey {
                     }.menuStyle(.borderlessButton).frame(maxWidth:.infinity,alignment:.leading).accessibilityIdentifier("menu.start.app")
                     if disks.moduleEnabled {
                         Divider()
-                        DisclosureGroup(isExpanded:$disclosure.disks) {
+                        DisclosureGroup(isExpanded:withoutResizeAnimation($disclosure.disks)) {
                             VStack(alignment:.leading,spacing:7) {
                                 Button(L("disk.unmount")){confirmUnmount=true}.disabled(disks.busy || disks.selected.isEmpty)
                                 Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy || disks.pending.isEmpty)
@@ -233,15 +248,15 @@ private struct MenuHeaderHeight:PreferenceKey {
         .onAppear {model.setMenuVisible(true)}
         .onDisappear {model.setMenuVisible(false)}
         .onPreferenceChange(MenuBodyHeight.self){height in
-            if height.isFinite && height>0 && abs(height-naturalBodyHeight)>0.5 {naturalBodyHeight=height}
+            if height.isFinite && height>0 && abs(height-naturalBodyHeight)>0.5 {updateWithoutResizeAnimation{naturalBodyHeight=height}}
         }
         .onPreferenceChange(MenuHeaderHeight.self){height in
-            if height.isFinite && height>0 && abs(height-headerHeight)>0.5 {headerHeight=height}
+            if height.isFinite && height>0 && abs(height-headerHeight)>0.5 {updateWithoutResizeAnimation{headerHeight=height}}
         }
         .background {
             if anchorsWindow {
                 MenuWindowAnchor{height in
-                    if height.isFinite && height>0 && abs(height-availableHeight)>0.5 {availableHeight=height}
+                    if height.isFinite && height>0 && abs(height-availableHeight)>0.5 {updateWithoutResizeAnimation{availableHeight=height}}
                 }.allowsHitTesting(false)
             }
         }

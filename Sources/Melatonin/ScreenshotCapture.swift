@@ -194,6 +194,51 @@ import Darwin
         try saveWindow(w,name:"menu-disks-expanded",directory:directory)
         print("PASS native hosted menu kept the top edge: collapsed \(base.height), custom \(other.height), both \(both.height) points; top \(both.maxY)")
 
+        // Collapse in reverse order, then repeat. The original fixture only
+        // exercised expansion, missing the previous-size artefact reported
+        // after installing 0.1.3. Assert the native frame AND content bounds.
+        disclosure.disks=false
+        try await fitMenuWindow(host,w)
+        try assertRestoredMenu(w,expected:other,label:"disks collapsed")
+        try saveWindow(w,name:"menu-disks-collapsed",directory:directory)
+        disclosure.custom=false
+        try await fitMenuWindow(host,w)
+        try assertRestoredMenu(w,expected:base,label:"custom collapsed")
+        try saveWindow(w,name:"menu-collapsed-again",directory:directory)
+        for _ in 0..<2 {
+            disclosure.custom=true;disclosure.disks=true
+            try await fitMenuWindow(host,w)
+            try assertRestoredMenu(w,expected:both,label:"repeat expanded")
+            disclosure.custom=false;disclosure.disks=false
+            try await fitMenuWindow(host,w)
+            try assertRestoredMenu(w,expected:base,label:"repeat collapsed")
+        }
+        // The report concerns a manual active session. Exercise the other
+        // two disclosures using synthetic session state only.
+        model.session=previousSession
+        disclosure.timer=true;disclosure.options=true
+        try await fitMenuWindow(host,w)
+        let active=w.frame
+        disclosure.timer=false
+        try await fitMenuWindow(host,w)
+        let timerCollapsed=w.frame
+        guard abs(timerCollapsed.maxY-active.maxY)<2,timerCollapsed.height<active.height-8 else{
+            throw CaptureError.menuGeometry("active timer collapse: \(active) -> \(timerCollapsed)")
+        }
+        disclosure.options=false
+        try await fitMenuWindow(host,w)
+        let activeCollapsed=w.frame
+        guard abs(activeCollapsed.maxY-active.maxY)<2,activeCollapsed.height<timerCollapsed.height-8 else{
+            throw CaptureError.menuGeometry("active options collapse: \(timerCollapsed) -> \(activeCollapsed)")
+        }
+        try saveWindow(w,name:"menu-active-collapsed",directory:directory)
+        disclosure.timer=true;disclosure.options=true
+        try await fitMenuWindow(host,w)
+        try assertRestoredMenu(w,expected:active,label:"active disclosures restored")
+        try saveWindow(w,name:"menu-active-restored",directory:directory)
+        model.session=nil
+        print("PASS repeated expansion/collapse and active session disclosures restore initial native frame and top edge")
+
         // A deliberately constrained height exercises the same ScrollView path
         // without assuming the hosted runner has a physically small display.
         let smallDisclosure=PanelDisclosure()
@@ -202,6 +247,15 @@ import Darwin
             .environmentObject(model.disks),name:"menu-small-display",size:NSSize(width:310,height:260),
             title:"Melatonin",directory:directory,menu:true,maximumMenuContentHeight:262)
         print("PASS constrained menu body scrolls within 260-point content height")
+    }
+    private func assertRestoredMenu(_ w:NSWindow,expected:NSRect,label:String) throws {
+        guard abs(w.frame.maxY-expected.maxY)<2,
+              abs(w.frame.height-expected.height)<2,
+              abs(w.frame.minY-expected.minY)<2,
+              let content=w.contentView,
+              abs(content.bounds.height-w.contentRect(forFrameRect:w.frame).height)<2 else{
+            throw CaptureError.menuGeometry("\(label): expected \(expected), got \(w.frame), content \(String(describing:w.contentView?.bounds))")
+        }
     }
     private func fitMenuWindow<V:View>(_ host:NSHostingView<V>,_ w:NSWindow) async throws {
         for _ in 0..<3 {

@@ -1,0 +1,7 @@
+# Menu expansion and collapse QA
+
+The 0.1.3 native test verified only expansion of the custom duration and disk controls. A user subsequently reported residual geometry/artefacts after collapsing sections in an active manual session. The exact visual cause is not yet reproduced. The candidate coalesces a non-animated native frame correction and display/shadow invalidation on resize, and disables animation for disclosure and measured-height layout updates. The pinned header and bounded body-scroll behavior remain.
+
+The same production Panel and anchor are hosted in a disposable AppKit window. The fixture now checks both collapse directions, restoring native frame height/top/bottom and content bounds, two repeat cycles, active session timer and options disclosures, and narrow body scrolling. Both languages render actual native view PNGs. The cached PNGs do not sample the desktop compositor or private MenuBarExtra host: a pass verifies geometry/view state, not the absence of the reported WindowServer artefact. The actual status-bar menu must be checked after native validation. No idle polling or changes to IOPM assertions, sessions, disk handling, or user preferences.
+
+An original more luminous indigo/cyan/magenta background replaces the muted gradient; the same pearl-and-amber capsule and all ten native icon sizes are retained. The ICNS is generated from code, no third-party artwork is included.
