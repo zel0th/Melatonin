@@ -1,0 +1,43 @@
+import XCTest
+@testable import MelatoninCore
+
+final class VolumePolicyTests:XCTestCase {
+    let a=NetworkMountRecord(policyID:"network:"+String(repeating:"a",count:64),mountPath:"/Volumes/NAS",fileSystem:"smbfs",owner:501,fsid0:1,fsid1:2)!
+    let replacement=NetworkMountRecord(policyID:"network:"+String(repeating:"a",count:64),mountPath:"/Volumes/NAS",fileSystem:"smbfs",owner:501,fsid0:1,fsid1:3)!
+    let other=NetworkMountRecord(policyID:"network:"+String(repeating:"b",count:64),mountPath:"/Volumes/Other",fileSystem:"smbfs",owner:501,fsid0:3,fsid1:4)!
+
+    func testPolicyOnlyAppliesToRequestedSleepEvent() {
+        XCTAssertFalse(VolumeDisconnectPolicy.manual.applies(system:true))
+        XCTAssertFalse(VolumeDisconnectPolicy.manual.applies(system:false))
+        XCTAssertTrue(VolumeDisconnectPolicy.systemSleep.applies(system:true))
+        XCTAssertFalse(VolumeDisconnectPolicy.systemSleep.applies(system:false))
+        XCTAssertTrue(VolumeDisconnectPolicy.displaySleep.applies(system:false))
+        XCTAssertFalse(VolumeDisconnectPolicy.displaySleep.applies(system:true))
+        XCTAssertTrue(VolumeDisconnectPolicy.systemOrDisplaySleep.applies(system:true))
+        XCTAssertTrue(VolumeDisconnectPolicy.systemOrDisplaySleep.applies(system:false))
+    }
+    func testNetworkRecordsRejectSystemAndNestedMounts() {
+        XCTAssertNil(NetworkMountRecord(policyID:a.policyID,mountPath:"/System/Volumes/Data",fileSystem:"smbfs",owner:501,fsid0:1,fsid1:2))
+        XCTAssertNil(NetworkMountRecord(policyID:a.policyID,mountPath:"/Volumes/NAS/folder",fileSystem:"smbfs",owner:501,fsid0:1,fsid1:2))
+        XCTAssertNil(NetworkMountRecord(policyID:a.policyID,mountPath:"/Volumes/NAS",fileSystem:"autofs",owner:501,fsid0:1,fsid1:2))
+        XCTAssertNil(NetworkMountRecord(policyID:a.policyID,mountPath:"/Volumes/NAS",fileSystem:"smbfs",owner:501,fsid0:0,fsid1:0))
+    }
+    func testStaleAttachmentOrAmbiguousSnapshotNeverDispatches() {
+        for snapshot in [nil,[],[replacement],[a,a],[a,replacement]] as [[NetworkMountRecord]?] {
+            XCTAssertEqual(NetworkUnmountGate.perform(expected:a,snapshot:{snapshot},apply:{_ in XCTFail("unsafe dispatch");return .returned(success:true)}),.skipped)
+        }
+    }
+    func testVerifiedOnlyWhenExactMountGoneAndOtherRetained() {
+        var current=[a,other]
+        XCTAssertEqual(NetworkUnmountGate.perform(expected:a,snapshot:{current},apply:{record in
+            XCTAssertEqual(record,self.a);current=[self.other];return .returned(success:true)
+        }),.verified)
+        XCTAssertEqual(current,[other])
+    }
+    func testBusyUnchangedIsSkippedAndReplacementIsUnknown() {
+        var current=[a]
+        XCTAssertEqual(NetworkUnmountGate.perform(expected:a,snapshot:{current},apply:{_ in .returned(success:false)}),.skipped)
+        XCTAssertEqual(NetworkUnmountGate.perform(expected:a,snapshot:{current},apply:{_ in current=[self.replacement];return .returned(success:true)}),.unknown)
+        XCTAssertEqual(NetworkUnmountGate.perform(expected:replacement,snapshot:{current},apply:{_ in .notDispatched}),.skipped)
+    }
+}
