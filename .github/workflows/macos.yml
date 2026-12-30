@@ -1,4 +1,4 @@
-name: Melatonin 0.1.5 native explicit menu height QA
+name: Melatonin 0.1.5 sticky host and full-row disclosure QA
 on:
   push:
     branches: [main, codex/menu-height-0.1.5]
