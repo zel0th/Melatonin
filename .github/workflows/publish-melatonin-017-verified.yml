@@ -1,4 +1,4 @@
-name: Publish already verified Melatonin 0.1.7
+name: Publish verified Melatonin 0.1.7 and volume policy assets
 on:
   push:
     branches: [codex/publish-0.1.7]
