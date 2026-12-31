@@ -73,3 +73,23 @@ extension VolumePolicyTests {
         XCTAssertTrue(epoch.isCurrent(epoch.ticket()))
     }
 }
+
+
+extension VolumePolicyTests {
+    func testDiskMenuNoticePreservesEveryIssueWithoutExpandingMenu() {
+        let clean=DiskMenuNotice(failed:false,localUnknown:false,networkUnknown:false)
+        XCTAssertFalse(clean.hasIssue);XCTAssertTrue(clean.detailKeys.isEmpty)
+        let failure=DiskMenuNotice(failed:true,localUnknown:false,networkUnknown:false)
+        XCTAssertTrue(failure.hasIssue)
+        XCTAssertEqual(failure.actionKey,"disk.status.error.details")
+        XCTAssertEqual(failure.detailKeys,["disk.error"])
+        let network=DiskMenuNotice(failed:false,localUnknown:false,networkUnknown:true)
+        XCTAssertTrue(network.hasIssue)
+        XCTAssertEqual(network.actionKey,"disk.status.unknown.details")
+        XCTAssertEqual(network.detailKeys,["disk.network.unknown"])
+        let combined=DiskMenuNotice(failed:true,localUnknown:true,networkUnknown:true)
+        XCTAssertEqual(combined.summaryKey,"disk.status.unknown")
+        XCTAssertEqual(combined.actionKey,"disk.status.unknown.details")
+        XCTAssertEqual(combined.detailKeys,["disk.error","disk.unknown","disk.network.unknown"])
+    }
+}

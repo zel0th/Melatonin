@@ -203,3 +203,11 @@
 "disk.remount.local" = "Remount local volumes on wake";
 "disk.network.policy.help" = "SMB shares may be disconnected by policy; reconnect through Finder. New volumes default to manual.";
 "disk.network.unknown" = "Network disconnect outcome unknown. Check the actual state in Finder; automatic retries are blocked until acknowledged.";
+
+"disk.status.error" = "Drive error";
+"disk.status.unknown" = "Unconfirmed operation";
+"disk.status.error.details" = "Drive error · Details…";
+"disk.status.unknown.details" = "Unconfirmed · Details…";
+"disk.status.close" = "Close";
+"disk.status.cancel" = "Cancel";
+"disk.status.none" = "No mounted volumes";

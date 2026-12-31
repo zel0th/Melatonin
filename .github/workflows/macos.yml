@@ -1,7 +1,7 @@
-name: Melatonin 0.1.7 native volume-policy and disk-icon verification
+name: Melatonin 0.1.8 native compact disk status menu verification
 on:
   push:
-    branches: [main, codex/volume-policies-0.1.7]
+    branches: [main, codex/disk-menu-compact-0.1.8]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -36,9 +36,9 @@ jobs:
         run: bash scripts/smoke.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: melatonin-preview-0.1.7
+          name: melatonin-preview-0.1.8
           path: |
-            dist/Melatonin-0.1.7-macOS-arm64.zip
+            dist/Melatonin-0.1.8-macOS-arm64.zip
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

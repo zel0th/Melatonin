@@ -91,3 +91,26 @@ public final class DisconnectEpoch: @unchecked Sendable {
     public func ticket()->UInt64 {lock.lock();defer{lock.unlock()};return generation}
     public func isCurrent(_ ticket:UInt64)->Bool {lock.lock();defer{lock.unlock()};return generation==ticket}
 }
+
+
+/// Presentation only: make a single compact, actionable menu row while
+/// preserving the distinction between a failure and an uncertain outcome.
+/// These keys are displayed in an explicit detail alert, never as menu titles.
+public struct DiskMenuNotice: Equatable, Sendable {
+    public let failed:Bool
+    public let localUnknown:Bool
+    public let networkUnknown:Bool
+    public init(failed:Bool,localUnknown:Bool,networkUnknown:Bool) {
+        self.failed=failed;self.localUnknown=localUnknown;self.networkUnknown=networkUnknown
+    }
+    public var hasIssue:Bool { failed || localUnknown || networkUnknown }
+    public var summaryKey:String { localUnknown || networkUnknown ? "disk.status.unknown" : "disk.status.error" }
+    public var actionKey:String { localUnknown || networkUnknown ? "disk.status.unknown.details" : "disk.status.error.details" }
+    public var detailKeys:[String] {
+        var result:[String]=[]
+        if failed {result.append("disk.error")}
+        if localUnknown {result.append("disk.unknown")}
+        if networkUnknown {result.append("disk.network.unknown")}
+        return result
+    }
+}

@@ -363,6 +363,11 @@ enum MountedVolumeInventory {
         guard screenshotFixture else{return}
         networkVolumes=items
     }
+    public func setFixtureIssues(failed:[String],unknown:Set<String>,networkFailed:Bool,networkUnknown:Set<String>) {
+        guard screenshotFixture else{return}
+        self.failed=failed;self.unknown=unknown
+        self.networkFailed=networkFailed;self.networkUnknown=networkUnknown
+    }
     public func refresh() {
         refreshInventory()
         guard !screenshotFixture, !refreshRunning, !busy else { return }

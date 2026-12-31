@@ -13,7 +13,7 @@ for LANG_CODE in en ru; do
   mkdir -p "$OUT"
   if [[ "$LANG_CODE" == ru ]]; then LOCALE=ru_RU; else LOCALE=en_US; fi
   MELATONIN_SCREENSHOT_DIR="$OUT" "$APP/Contents/MacOS/Melatonin" -AppleLanguages "($LANG_CODE)" -AppleLocale "$LOCALE"
-  for N in menu menu-app-session menu-collapsed menu-other-expanded menu-disks-expanded menu-disks-collapsed menu-collapsed-again menu-active-collapsed menu-active-restored menu-small-display settings extensions statistics menu-disk-inventory disk-inventory-settings disk-status-menu disk-policies-settings; do test -s "$OUT/$N.png"; done
+  for N in menu menu-app-session menu-collapsed menu-other-expanded menu-disks-expanded menu-disks-collapsed menu-collapsed-again menu-active-collapsed menu-active-restored menu-small-display settings extensions statistics menu-disk-inventory disk-inventory-settings disk-status-menu disk-policies-settings disk-status-error-menu disk-status-error-details; do test -s "$OUT/$N.png"; done
 done
 cp "$PWD/dist/AppIcon.iconset/icon_512x512@2x.png" "$PWD/dist/readme-screenshots/app-icon.png"
 (cd dist/readme-screenshots && shasum -a 256 app-icon.png en/*.png ru/*.png > SHA256SUMS)

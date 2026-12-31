@@ -28,26 +28,101 @@ private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some Vie
         }.menuBarExtraStyle(.menu)
     }
 }
+// The system's native .menu style sizes itself from NSMenuItem titles, not
+// SwiftUI frame limits. Bound actual title strings before handing them to it.
+// Keep the unabridged text for accessibility and explicit confirmation.
+@MainActor enum DiskStatusPresentation {
+    static let maximumTitleWidth:CGFloat=250
+
+    static func titleWidth(_ title:String)->CGFloat {
+        (title as NSString).size(withAttributes:[.font:NSFont.menuFont(ofSize:0)]).width
+    }
+    static func compactTitle(_ full:String)->String {
+        let singleLine=full.split(whereSeparator:{ $0.isNewline }).joined(separator:" ")
+        guard titleWidth(singleLine)>maximumTitleWidth else{return singleLine}
+        let chars=Array(singleLine)
+        var low=0, high=chars.count, best="…"
+        while low<=high {
+            let n=(low+high)/2
+            let leading=(n+1)/2, trailing=n/2
+            let candidate=String(chars.prefix(leading))+"…"+String(chars.suffix(trailing))
+            if titleWidth(candidate)<=maximumTitleWidth {
+                best=candidate;low=n+1
+            } else {high=n-1}
+        }
+        return best
+    }
+    static func detailAlert(_ notice:DiskMenuNotice)->NSAlert {
+        let alert=NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText=L(notice.summaryKey)
+        alert.informativeText=notice.detailKeys.map{L($0)}.joined(separator:"\n\n")
+        alert.addButton(withTitle:L("disk.status.close"))
+        return alert
+    }
+    static func showDetails(_ notice:DiskMenuNotice) {
+        // This action only presents information. In particular it never
+        // acknowledges unknown operations, refreshes or retries a disconnect.
+        NSApp.activate(ignoringOtherApps:true)
+        _=detailAlert(notice).runModal()
+    }
+    static func confirmIfAbbreviated(_ full:String,compact:String)->Bool {
+        guard full != compact else{return true}
+        let alert=NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText=L("disk.disconnect")
+        alert.informativeText=full
+        // Default to cancellation when the menu could not show the full name.
+        alert.addButton(withTitle:L("disk.status.cancel"))
+        alert.addButton(withTitle:L("disk.disconnect"))
+        NSApp.activate(ignoringOtherApps:true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}
 @MainActor struct DiskStatusMenu:View {
     @ObservedObject var disks:DiskController
+    private var notice:DiskMenuNotice {
+        DiskMenuNotice(failed:disks.networkFailed || !disks.failed.isEmpty,
+                       localUnknown: !disks.unknown.isEmpty,networkUnknown: !disks.networkUnknown.isEmpty)
+    }
     var body:some View {
         ForEach(disks.volumes){volume in
-            Button {disks.disconnectLocal(volume.id)} label:{Label(fmt("disk.disconnect.one",volume.name),systemImage:"eject")}
+            let full=fmt("disk.disconnect.one",volume.name)
+            let title=DiskStatusPresentation.compactTitle(full)
+            Button {
+                if DiskStatusPresentation.confirmIfAbbreviated(full,compact:title),disks.volumes.contains(volume) {
+                    disks.disconnectLocal(volume.id)
+                }
+            } label:{Label(title,systemImage:"eject")}
+                .help(full).accessibilityHint(Text(verbatim:full))
                 .disabled(disks.busy || disks.unknown.contains(volume.id))
         }
         ForEach(disks.networkVolumes){volume in
-            Button {disks.disconnectNetwork(volume)} label:{Label(fmt("disk.disconnect.one",volume.name),systemImage:"network")}
+            let full=fmt("disk.disconnect.one",volume.name)
+            let title=DiskStatusPresentation.compactTitle(full)
+            Button {
+                if DiskStatusPresentation.confirmIfAbbreviated(full,compact:title) {
+                    disks.disconnectNetwork(volume)
+                }
+            } label:{Label(title,systemImage:"network")}
+                .help(full).accessibilityHint(Text(verbatim:full))
                 .disabled(disks.networkBusy || disks.networkUnknown.contains(volume.id))
         }
         ForEach(disks.displayOnlyVolumes){volume in
-            Button {} label:{Text(verbatim:volume.name+" · "+L(volume.network ? "disk.network.observe" : "disk.protected.observe"))}.disabled(true)
+            let full=volume.name+" · "+L(volume.network ? "disk.network.observe" : "disk.protected.observe")
+            Button {} label:{Text(verbatim:DiskStatusPresentation.compactTitle(full))}
+                .help(full).accessibilityHint(Text(verbatim:full)).disabled(true)
         }
-        if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none")}
+        if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.status.none")}
         Divider()
         Button(L("refresh")){disks.refresh()}
         if !disks.pending.isEmpty {Button(L("disk.mount")){disks.mountPending()}.disabled(disks.busy)}
-        if disks.networkFailed || !disks.failed.isEmpty {T("disk.error")}
-        if !disks.networkUnknown.isEmpty || !disks.unknown.isEmpty {T("disk.unknown")}
+        if notice.hasIssue {
+            let n=notice
+            Button {DiskStatusPresentation.showDetails(n)} label:{
+                Label(L(n.actionKey),systemImage:"exclamationmark.triangle")
+            }.help(L(n.summaryKey))
+        }
     }
 }
 @MainActor private func diskPolicyPicker(_ id:String,disks:DiskController) -> some View {

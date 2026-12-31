@@ -150,11 +150,68 @@ import Darwin
         guard model.disks.shouldShowSeparateIcon,model.disks.policy(exampleUSB.id) == .systemSleep,model.disks.policy(exampleNAS.id) == .displaySleep else {throw CaptureError.menuGeometry("volume policy fixture")}
         try await shot(VStack(alignment:.leading,spacing:10){DiskStatusMenu(disks:model.disks)}.padding(14),name:"disk-status-menu",size:NSSize(width:310,height:260),title:"Melatonin",directory:dir,menu:true)
         try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),name:"disk-policies-settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
+        try await verifyDiskStatusPresentation(model:model,directory:dir)
         model.disks.setFixtureLocalVolumes([])
         model.disks.setFixtureNetworkVolumes([])
         guard !model.disks.shouldShowSeparateIcon else {throw CaptureError.menuGeometry("disk status icon should be hidden when no volumes")}
         try await shot(SettingsScreen(model:model,initialSection:.extensions).environmentObject(model.disks).background(SettingsWindowBridge()),name:"extensions",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         try await shot(SettingsScreen(model:model,initialSection:.statistics).environmentObject(model.disks).background(SettingsWindowBridge()),name:"statistics",size:NSSize(width:1000,height:900),title:L("settings"),directory:dir)
+    }
+    // Hosted, synthetic data only. Exercise the same production status view
+    // and actual NSAlert layout; no real disk operations or acknowledgment.
+    private func verifyDiskStatusPresentation(model:Model,directory:URL) async throws {
+        let longName=String(repeating:"Архив данных 📚 ",count:8)+"Финал"
+        let network=NetworkMountRecord(policyID:"network:"+String(repeating:"c",count:64),
+            mountPath:"/Volumes/"+longName,fileSystem:"smbfs",owner:501,fsid0:3,fsid1:4)!
+        let local=model.disks.volumes[0]
+        model.disks.setFixtureNetworkVolumes([network])
+        model.disks.setFixtureIssues(failed:[local.id],unknown:[local.id],networkFailed:true,networkUnknown:[network.id])
+        let notice=DiskMenuNotice(failed:true,localUnknown:true,networkUnknown:true)
+        let short=fmt("disk.disconnect.one","Data")
+        let full=fmt("disk.disconnect.one",network.name)
+        let compact=DiskStatusPresentation.compactTitle(full)
+        let protectedTitle=longName+" · "+L("disk.protected.observe")
+        let protectedCompact=DiskStatusPresentation.compactTitle(protectedTitle)
+        let oldWidth=DiskStatusPresentation.titleWidth(L("disk.unknown"))
+        let rowWidth=DiskStatusPresentation.titleWidth(L(notice.actionKey))
+        guard DiskStatusPresentation.compactTitle(short)==short,
+              full != compact, compact.contains("…"), protectedTitle != protectedCompact,
+              DiskStatusPresentation.titleWidth(compact)<=DiskStatusPresentation.maximumTitleWidth,
+              DiskStatusPresentation.titleWidth(protectedCompact)<=DiskStatusPresentation.maximumTitleWidth,
+              rowWidth<=DiskStatusPresentation.maximumTitleWidth,oldWidth>rowWidth+150
+        else{throw CaptureError.menuGeometry("unbounded status menu title")}
+        // The native menu receives the short strings, including the longest
+        // fixture name. Font measurement happens before layout, not by hiding
+        // or clipping the system menu's oversize frame afterward.
+        let native=NSMenu()
+        for title in [short,compact,protectedCompact,L("refresh"),L(notice.actionKey)] {
+            native.addItem(withTitle:title,action:nil,keyEquivalent:"")
+        }
+        native.update()
+        let nativeWidth=native.size.width
+        if nativeWidth>0 && nativeWidth>350 {
+            throw CaptureError.menuGeometry("native AppKit menu title width: \(nativeWidth)")
+        }
+        print("PASS compact status titles: old unknown \(oldWidth)pt, new details \(rowWidth)pt, native AppKit menu \(nativeWidth)pt")
+        try await shot(VStack(alignment:.leading,spacing:10){DiskStatusMenu(disks:model.disks)}.padding(14),
+            name:"disk-status-error-menu",size:NSSize(width:310,height:260),title:"Melatonin",directory:directory,menu:true)
+        let alert=DiskStatusPresentation.detailAlert(notice)
+        guard alert.informativeText==notice.detailKeys.map({L($0)}).joined(separator:"\n\n"),
+              alert.buttons.count==1 else{throw CaptureError.menuGeometry("details lost warning or added an operation")}
+        window?.close()
+        alert.layout()
+        let detail=alert.window
+        detail.appearance=NSAppearance(named:.aqua)
+        detail.center()
+        detail.makeKeyAndOrderFront(nil)
+        try await Task.sleep(nanoseconds:400_000_000)
+        try saveWindow(detail,name:"disk-status-error-details",directory:directory)
+        detail.orderOut(nil)
+        guard model.disks.unknown==[local.id],model.disks.networkUnknown==[network.id],
+              model.disks.failed==[local.id],model.disks.networkFailed
+        else{throw CaptureError.menuGeometry("details modified disk safety state")}
+        print("PASS native detail alert contains both unknown warnings, keeps all safety state")
+        model.disks.setFixtureIssues(failed:[],unknown:[],networkFailed:false,networkUnknown:[])
     }
     enum CaptureError:Error {
         case missingDirectory, emptyImage, missingWindow, wrongWindowStyle, menuGeometry(String)
