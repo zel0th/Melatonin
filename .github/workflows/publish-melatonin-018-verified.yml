@@ -1,0 +1,123 @@
+name: Publish verified Melatonin 0.1.8 compact disk menu
+on:
+  push:
+    branches: [codex/publish-0.1.8]
+    paths: ['.github/workflows/publish-melatonin-018-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: melatonin-publish-018
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Melatonin' && github.ref == 'refs/heads/codex/publish-0.1.8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/Melatonin
+    steps:
+      - name: Verify native run and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=5d638419089676e9cc5fb4fb8aae77c191552f2e
+          gh api repos/zel0th/Melatonin/actions/runs/52934136306 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .run_attempt == 2 and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/runs/52934136306/attempts/2/jobs > jobs.json
+          jq -e 'any(.jobs[]; . as $job | .id == 163903492252 and .name == "verify" and .conclusion == "success" and all(["Localization and native tests","Build, ad hoc sign and check bundle","Smoke launch the actual packaged app","Capture real native README views and test menu geometry and running-app lifetime"][]; . as $step | any($job.steps[]; .name == $step and .conclusion == "success")))' jobs.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18319357238 > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52934136306 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 2274502 and .digest == "sha256:429a72cb98a0f87aa42277f75fbec5f1e3bcad8442ff6fb1230aad2e764a53de"' meta.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18319357238/zip > preview.zip
+          echo '429a72cb98a0f87aa42277f75fbec5f1e3bcad8442ff6fb1230aad2e764a53de  preview.zip' | sha256sum -c
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == ['Melatonin-0.1.8-macOS-arm64.zip','SHA256SUMS'], z.namelist()
+              z.extractall('release')
+          PY
+          cd release
+          test "$(wc -l < SHA256SUMS)" = 1
+          grep -Fx 'c1d3d2b88a3fd49645591d9981ae013ee9c5de94e0a0cd125a6f23ceec066ef4  Melatonin-0.1.8-macOS-arm64.zip' SHA256SUMS
+          echo '4940071c5b0dae07dcd65600014342bf6eb0a9eaf0bba512deda34d1c0604edd  SHA256SUMS' | sha256sum -c
+          test "$(wc -c < Melatonin-0.1.8-macOS-arm64.zip)" = 2281924
+          sha256sum -c SHA256SUMS
+          unzip -tq Melatonin-0.1.8-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('Melatonin-0.1.8-macOS-arm64.zip') as z:
+              root='Melatonin.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.1.8'
+              assert str(p['CFBundleVersion'])=='9'
+              assert p['CFBundleIdentifier']=='com.zel0th.Melatonin'
+              assert root+'MacOS/Melatonin' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/Melatonin')[:8].hex()=='cffaedfe0c000001'
+          PY
+          cd ..
+          gh api repos/zel0th/Melatonin/actions/artifacts/18319467380 > screens.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52934136306 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 2371793 and .digest == "sha256:ab83481101ecf987b8fb808ee8bd2c2b61de67eb216e6e2b634240849775969d"' screens.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18319467380/zip > screenshots.zip
+          echo 'ab83481101ecf987b8fb808ee8bd2c2b61de67eb216e6e2b634240849775969d  screenshots.zip' | sha256sum -c
+          unzip -tq screenshots.zip
+          python3 - <<'PY'
+          import hashlib, zipfile
+          with zipfile.ZipFile('screenshots.zip') as z:
+              manifest=z.read('SHA256SUMS')
+              assert len(manifest)==3543 and hashlib.sha256(manifest).hexdigest()=='d5a46ea18c73078580de9082d56a73f76534a242eb45d80a27942a489c94697f'
+              lines=manifest.decode().splitlines()
+              assert len(lines)==39
+              assert len({line.split('  ',1)[1] for line in lines})==39
+              for line in lines:
+                  sha,path=line.split('  ',1)
+                  assert hashlib.sha256(z.read(path)).hexdigest()==sha, path
+          PY
+          unzip -p screenshots.zip ru/disk-status-error-menu.png > release/disk-status-error-menu-ru.png
+          unzip -p screenshots.zip ru/disk-status-error-details.png > release/disk-status-error-details-ru.png
+          echo 'ccf7b2a55a7007486eaf1c12948d7cdb41f1c075d76675a44bc13a7749b1946d  release/disk-status-error-menu-ru.png' | sha256sum -c
+          echo 'e7d9f2ca6dac5e2362a2356569c78ce02a1c3eaa1e0549ccd67dbfa84c391006  release/disk-status-error-details-ru.png' | sha256sum -c
+          test "$(wc -c < release/disk-status-error-menu-ru.png)" = 14317
+          test "$(wc -c < release/disk-status-error-details-ru.png)" = 34268
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.8
+          sha=5d638419089676e9cc5fb4fb8aae77c191552f2e
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/Melatonin/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - В отдельном меню дисков теперь одна короткая строка состояния с кнопкой «Подробнее…» вместо длинных сообщений, растягивавших меню.
+          - Полные предупреждения об ошибках и неопределённом результате для USB и SMB открываются в отдельном нативном окне. Его закрытие не подтверждает операции и не снимает блокировку автоматического повтора.
+          - Длинные названия томов сокращаются для компактного меню; при выборе сокращённого названия нужно подтвердить полное название.
+          - Политики отключения, защитные проверки, запрет принудительного извлечения и способы повторного подключения не изменены.
+          ## English
+          - The separate disk menu now shows one compact actionable status row instead of long warnings that expanded its width.
+          - A native details alert preserves the complete local-volume and SMB failure and uncertain-outcome information. Closing it does not acknowledge an operation or unblock automatic retries.
+          - Long volume names are abbreviated in the menu; the full name must be confirmed before dispatch when abbreviated.
+          - Existing disconnect policies, safety gates, no-force rule and reconnect methods are unchanged.
+          ## Screenshots / Скриншоты
+          Native hosted synthetic fixtures, not the owner's menu. The details capture has a transparent material background and is intended to be viewed on a light surface.
+          ![Compact disk status menu](https://github.com/zel0th/Melatonin/releases/download/v0.1.8/disk-status-error-menu-ru.png)
+          [Full details alert](https://github.com/zel0th/Melatonin/releases/download/v0.1.8/disk-status-error-details-ru.png)
+          ## Verification
+          [Native macOS 27 Apple Silicon run](https://github.com/zel0th/Melatonin/actions/runs/52934136306), attempt 2: 38/38 unit tests, strict ad hoc signature and ARM64 package verification, packaged-app smoke launch with automatic disk operations disabled, 39 screenshot assets. The synthetic Russian warning title measured 858 pt before and 206 pt after; the derived native AppKit menu measured 282 pt. Details text and retained blocked-retry state were verified in both locales. The hosted tests did not exercise actual MenuBarExtra tracking on the owner's Mac or disconnect/reconnect real physical USB or NAS hardware. Ad hoc signed, not Apple-notarized.
+          NOTES
+          gh release create "$tag" release/Melatonin-0.1.8-macOS-arm64.zip release/SHA256SUMS release/disk-status-error-menu-ru.png release/disk-status-error-details-ru.png --target "$sha" --title 'Melatonin 0.1.8 — Compact disk status menu' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/Melatonin/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.1.8" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/Melatonin/releases/"$rid"/assets > assets.json
+          jq -e 'length == 4 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/Melatonin/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
