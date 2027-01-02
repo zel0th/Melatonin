@@ -10,7 +10,7 @@ private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some Vie
     HStack(alignment:.firstTextBaseline,spacing:6) {
         Image(systemName:volume.network ? "network" : "externaldrive")
         VStack(alignment:.leading,spacing:2) {
-            Text(verbatim:volume.name).lineLimit(1)
+            Text(verbatim:volume.name).fixedSize(horizontal:false,vertical:true).help(volume.name)
             Text(verbatim:L(volume.network ? "disk.network.observe" : "disk.protected.observe"))
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -125,13 +125,53 @@ private func displayOnlyVolumeRow(_ volume:MountedVolumeObservation) -> some Vie
         }
     }
 }
-@MainActor private func diskPolicyPicker(_ id:String,disks:DiskController) -> some View {
+@MainActor private func diskPolicyPicker(_ id:String,name:String,disks:DiskController) -> some View {
     Picker(L("disk.disconnect.policy"),selection:Binding(get:{disks.policy(id)},set:{disks.setPolicy($0,for:id)})){
         T("disk.policy.manual").tag(VolumeDisconnectPolicy.manual)
         T("disk.policy.system").tag(VolumeDisconnectPolicy.systemSleep)
         T("disk.policy.display").tag(VolumeDisconnectPolicy.displaySleep)
         T("disk.policy.both").tag(VolumeDisconnectPolicy.systemOrDisplaySleep)
     }.labelsHidden().frame(maxWidth:220)
+        .accessibilityLabel(Text(verbatim:fmt("disk.policy.for",name)))
+}
+/// A volume's identity has its own full-width line. Never let a long
+/// mount name compete horizontally with its policy/eject control.
+@MainActor private struct DiskSettingsRow<Identity:View,Policy:View>:View {
+    let name:String
+    let busy:Bool
+    let disconnect:()->Void
+    let identity:Identity
+    let policy:Policy
+    init(name:String,busy:Bool,disconnect:@escaping()->Void,@ViewBuilder identity:()->Identity,@ViewBuilder policy:()->Policy){
+        self.name=name;self.busy=busy;self.disconnect=disconnect
+        self.identity=identity();self.policy=policy()
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:6){
+            identity
+                .fixedSize(horizontal:false,vertical:true)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .help(name)
+            ViewThatFits(in:.horizontal){
+                HStack(spacing:8){
+                    policy
+                    Spacer(minLength:4)
+                    eject
+                }
+                VStack(alignment:.leading,spacing:6){
+                    policy
+                    eject
+                }
+            }
+        }
+        .padding(.vertical,3)
+    }
+    private var eject:some View {
+        Button(action:disconnect){Label(L("disk.disconnect"),systemImage:"eject")}
+            .disabled(busy)
+            .help(fmt("disk.disconnect.one",name))
+            .accessibilityLabel(Text(verbatim:fmt("disk.disconnect.one",name)))
+    }
 }
 #if !MELATONIN_SCREENSHOTS
 @MainActor final class AutomationDelegate:NSObject,NSApplicationDelegate {
@@ -558,23 +598,23 @@ struct SettingsScreen:View {
             Section {
                 if disks.volumes.isEmpty && disks.networkVolumes.isEmpty && disks.displayOnlyVolumes.isEmpty {T("disk.none").foregroundStyle(.secondary)}
                 ForEach(disks.volumes) {v in
-                    HStack {
+                    DiskSettingsRow(name:v.name,busy:disks.busy || disks.unknown.contains(v.id),
+                                    disconnect:{disks.disconnectLocal(v.id)}) {
                         Toggle(isOn:Binding(get:{disks.selected.contains(v.id)},set:{if $0 {disks.selected.insert(v.id)} else {disks.selected.remove(v.id)}})) {
-                            Label(v.name,systemImage:"externaldrive")
-                        }.help(L("disk.batch.select"))
-                        Spacer()
-                        diskPolicyPicker(v.id,disks:disks)
-                        Button {disks.disconnectLocal(v.id)} label:{Image(systemName:"eject")}
-                            .help(L("disk.disconnect")).disabled(disks.busy || disks.unknown.contains(v.id))
+                            Label(v.name,systemImage:"externaldrive").lineLimit(nil).fixedSize(horizontal:false,vertical:true)
+                        }
+                        .help(L("disk.batch.select"))
+                        .accessibilityLabel(Text(verbatim:fmt("disk.batch.select.one",v.name)))
+                    } policy:{
+                        diskPolicyPicker(v.id,name:v.name,disks:disks)
                     }
                 }
                 ForEach(disks.networkVolumes) {v in
-                    HStack {
-                        Label(v.name,systemImage:"network")
-                        Spacer()
-                        diskPolicyPicker(v.id,disks:disks)
-                        Button {disks.disconnectNetwork(v)} label:{Image(systemName:"eject")}
-                            .help(L("disk.disconnect")).disabled(disks.networkBusy || disks.networkUnknown.contains(v.id))
+                    DiskSettingsRow(name:v.name,busy:disks.networkBusy || disks.networkUnknown.contains(v.id),
+                                    disconnect:{disks.disconnectNetwork(v)}) {
+                        Label(v.name,systemImage:"network").lineLimit(nil).fixedSize(horizontal:false,vertical:true)
+                    } policy:{
+                        diskPolicyPicker(v.id,name:v.name,disks:disks)
                     }
                 }
                 ForEach(disks.displayOnlyVolumes) {v in displayOnlyVolumeRow(v)}

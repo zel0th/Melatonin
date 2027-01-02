@@ -211,3 +211,6 @@
 "disk.status.close" = "Закрыть";
 "disk.status.cancel" = "Отмена";
 "disk.status.none" = "Нет подключённых томов";
+
+"disk.policy.for" = "Политика отключения %@";
+"disk.batch.select.one" = "Включить %@ в ручное групповое отключение";

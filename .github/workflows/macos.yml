@@ -1,7 +1,7 @@
-name: Melatonin 0.1.8 native compact disk status menu verification
+name: Melatonin 0.1.9 native adaptive disk settings verification
 on:
   push:
-    branches: [main, codex/disk-menu-compact-0.1.8]
+    branches: [main, codex/ux-disk-settings-0.1.9]
     paths-ignore:
       - 'README.md'
       - 'docs/**'
@@ -34,14 +34,6 @@ jobs:
         run: bash scripts/package.sh
       - name: Smoke launch the actual packaged app
         run: bash scripts/smoke.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: melatonin-preview-0.1.8
-          path: |
-            dist/Melatonin-0.1.8-macOS-arm64.zip
-            dist/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
       - name: Capture real native README views and test menu geometry and running-app lifetime
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -50,5 +42,13 @@ jobs:
         with:
           name: melatonin-readme-screenshots
           path: dist/readme-screenshots
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: melatonin-preview-0.1.9
+          path: |
+            dist/Melatonin-0.1.9-macOS-arm64.zip
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

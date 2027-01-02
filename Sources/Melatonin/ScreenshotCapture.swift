@@ -151,6 +151,20 @@ import Darwin
         try await shot(VStack(alignment:.leading,spacing:10){DiskStatusMenu(disks:model.disks)}.padding(14),name:"disk-status-menu",size:NSSize(width:310,height:260),title:"Melatonin",directory:dir,menu:true)
         try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),name:"disk-policies-settings",size:NSSize(width:1000,height:760),title:L("settings"),directory:dir)
         try await verifyDiskStatusPresentation(model:model,directory:dir)
+        // A long synthetic volume identity must not vie for space with
+        // policy and eject controls. Exercise actual settings at minimum size
+        // and a wider window on both system appearances; no disk action.
+        let longName=String(repeating:"Архив данных · Example archive 📚 ",count:5)+"Финал"
+        let longUSB=Volume(id:"abcdef12-3456-7890-abcd-ef1234567890",name:longName,mountPath:"/Volumes/Fixture USB",external:true,physical:true,local:true,protected:false)
+        let longNAS=NetworkMountRecord(policyID:"network:"+String(repeating:"d",count:64),mountPath:"/Volumes/"+longName,fileSystem:"smbfs",owner:501,fsid0:5,fsid1:6)!
+        model.disks.setFixtureLocalVolumes([longUSB])
+        model.disks.setFixtureNetworkVolumes([longNAS])
+        for (name,size,appearance) in [("disk-policies-narrow-light",NSSize(width:680,height:460),NSAppearance.Name.aqua),("disk-policies-wide-dark",NSSize(width:1000,height:760),NSAppearance.Name.darkAqua)]{
+            try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),
+                name:name,size:size,title:L("settings"),directory:dir,appearance:appearance,exactContentSize:true)
+        }
+        guard model.disks.volumes.first?.id==longUSB.id,model.disks.networkVolumes.first?.id==longNAS.id else{throw CaptureError.menuGeometry("disk identity changed during settings layout")}
+        print("PASS long synthetic disk settings identity and native minimum/wide geometry")
         model.disks.setFixtureLocalVolumes([])
         model.disks.setFixtureNetworkVolumes([])
         guard !model.disks.shouldShowSeparateIcon else {throw CaptureError.menuGeometry("disk status icon should be hidden when no volumes")}
@@ -357,7 +371,7 @@ import Darwin
         }
         throw CaptureError.menuGeometry("native menu did not settle")
     }
-    private func shot<V:View>(_ root:V,name:String,size:NSSize,title:String,directory:URL,menu:Bool=false,maximumMenuContentHeight:CGFloat?=nil) async throws {
+    private func shot<V:View>(_ root:V,name:String,size:NSSize,title:String,directory:URL,menu:Bool=false,maximumMenuContentHeight:CGFloat?=nil,appearance:NSAppearance.Name = .aqua,exactContentSize:Bool=false) async throws {
         window?.close()
         let w=NSWindow(contentRect:NSRect(origin:.zero,size:size),
                        styleMask:menu ? [.titled,.closable] : [.titled,.closable,.miniaturizable,.resizable],
@@ -368,12 +382,13 @@ import Darwin
         // standalone hosting view must include a native opaque background.
         let host=NSHostingView(rootView:root.background(Color(nsColor:NSColor.windowBackgroundColor)))
         w.contentView=host
-        w.appearance=NSAppearance(named:.aqua)
+        w.appearance=NSAppearance(named:appearance)
         window=w
         if menu {
             let fitted=host.fittingSize
             if fitted.height>80 && fitted.height<900 { w.setContentSize(NSSize(width:size.width,height:fitted.height)) }
         }
+        if exactContentSize {host.sizingOptions=[];w.setContentSize(size)}
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
@@ -393,6 +408,9 @@ import Darwin
             }
         } else {
             guard w.styleMask.contains(.resizable),w.collectionBehavior.contains(.fullScreenPrimary) else {throw CaptureError.wrongWindowStyle}
+            if exactContentSize {
+                guard abs(host.bounds.width-size.width)<2,abs(host.bounds.height-size.height)<2 else{throw CaptureError.menuGeometry("settings host size did not remain at requested dimensions")}
+            }
         }
         try saveWindow(w,name:name,directory:directory)
     }

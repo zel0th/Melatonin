@@ -211,3 +211,6 @@
 "disk.status.close" = "Close";
 "disk.status.cancel" = "Cancel";
 "disk.status.none" = "No mounted volumes";
+
+"disk.policy.for" = "Disconnect policy for %@";
+"disk.batch.select.one" = "Include %@ in the manual local-volume batch";
