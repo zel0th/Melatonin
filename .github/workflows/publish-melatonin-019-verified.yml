@@ -1,0 +1,142 @@
+name: Publish verified Melatonin 0.1.9 adaptive disk settings
+on:
+  push:
+    branches: [codex/publish-0.1.9]
+    paths: ['.github/workflows/publish-melatonin-019-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: melatonin-publish-019
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/Melatonin' && github.ref == 'refs/heads/codex/publish-0.1.9'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/Melatonin
+    steps:
+      - name: Verify native run and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=083abed19bdb7bd77f2986e7317d0c3c8b40c1f0
+          gh api repos/zel0th/Melatonin/actions/runs/53279306669 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "codex/ux-disk-settings-0.1.9" and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          attempt=$(jq -er '.run_attempt | select(type=="number" and .>=1)' run.json)
+          gh api repos/zel0th/Melatonin/actions/runs/53279306669/attempts/"$attempt"/jobs > jobs.json
+          jq -e 'any(.jobs[]; . as $job | .id == 164998092407 and .name == "verify" and .conclusion == "success" and all(["Localization and native tests","Build, ad hoc sign and check bundle","Smoke launch the actual packaged app","Capture real native README views and test menu geometry and running-app lifetime"][]; . as $step | any($job.steps[]; .name == $step and .conclusion == "success")))' jobs.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18457803916 > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 53279306669 and .workflow_run.head_sha == $sha and .name == "melatonin-preview-0.1.9" and .expired == false and .size_in_bytes == 2285833 and .digest == "sha256:30eab065b30493aba4730db16e937f16afc44c57394d105348219e2dcecef970"' meta.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18457803916/zip > preview.zip
+          echo '30eab065b30493aba4730db16e937f16afc44c57394d105348219e2dcecef970  preview.zip' | sha256sum -c
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == ['Melatonin-0.1.9-macOS-arm64.zip','SHA256SUMS'], z.namelist()
+              z.extractall('release')
+          PY
+          cd release
+          test "$(wc -l < SHA256SUMS)" = 1
+          grep -Fx '55501b8894a0c38596b97b64ab638626e53c53d4eed68c8e2137e124b8c806af  Melatonin-0.1.9-macOS-arm64.zip' SHA256SUMS
+          echo '3b5ee87b75d5bef4634ad80c9d01499d6891b680032dd9df9cbd4bcde57034a6  SHA256SUMS' | sha256sum -c
+          test "$(wc -c < Melatonin-0.1.9-macOS-arm64.zip)" = 2293741
+          sha256sum -c SHA256SUMS
+          unzip -tq Melatonin-0.1.9-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('Melatonin-0.1.9-macOS-arm64.zip') as z:
+              root='Melatonin.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.1.9'
+              assert str(p['CFBundleVersion'])=='10'
+              assert p['CFBundleIdentifier']=='com.zel0th.Melatonin'
+              assert root+'MacOS/Melatonin' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/Melatonin')[:8].hex()=='cffaedfe0c000001'
+          PY
+          cd ..
+          gh api repos/zel0th/Melatonin/actions/artifacts/18458975888 > screens.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 53279306669 and .workflow_run.head_sha == $sha and .name == "melatonin-readme-screenshots" and .expired == false and .size_in_bytes == 2715505 and .digest == "sha256:8bacbdfae4c78d1ce8fc5147bcdbbc05ba63ed8853557adfc327f3870823859a"' screens.json >/dev/null
+          gh api repos/zel0th/Melatonin/actions/artifacts/18458975888/zip > screenshots.zip
+          echo '8bacbdfae4c78d1ce8fc5147bcdbbc05ba63ed8853557adfc327f3870823859a  screenshots.zip' | sha256sum -c
+          unzip -tq screenshots.zip
+          python3 - <<'PY'
+          import hashlib, zipfile
+          with zipfile.ZipFile('screenshots.zip') as z:
+              manifest=z.read('SHA256SUMS')
+              assert len(manifest)==3937 and hashlib.sha256(manifest).hexdigest()=='72e1bfe05f7cdc63b48f83025b840c2465bc3213c6062dc403e0e4bc0495b8dd'
+              lines=manifest.decode().splitlines()
+              assert len(lines)==43
+              assert len({line.split('  ',1)[1] for line in lines})==43
+              for line in lines:
+                  sha,path=line.split('  ',1)
+                  assert hashlib.sha256(z.read(path)).hexdigest()==sha, path
+          PY
+          python3 - <<'PY2'
+          import hashlib, struct, zipfile
+          expected={
+              ('en','narrow-light'): ('399482189b2f9adbf9e4a39736a8b62dfe4332b79bcee2bdc5a6a92c4953f5af',84725,(680,460)),
+              ('en','wide-dark'): ('f097c50b2e0f178814d5bbe86f935b495ccc6a75430d4fb7772330f0b7c5f4d4',102142,(992,617)),
+              ('ru','narrow-light'): ('98f63968ca61abe04be502cf158f429d276e480a14a1482f988bed1eda8932ad',87587,(680,460)),
+              ('ru','wide-dark'): ('9ac49e5811bf23d125377e03fa61daab10bbdab6978e0577ab12ae52cdfc0b86',108610,(992,617)),
+          }
+          with zipfile.ZipFile('screenshots.zip') as z:
+              paths=[line.split('  ',1)[1] for line in z.read('SHA256SUMS').decode().splitlines()]
+              assert set(z.namelist()) == set(paths) | {'SHA256SUMS'}
+              for (lang,style),(sha,size,dims) in expected.items():
+                  data=z.read(f'{lang}/disk-policies-{style}.png')
+                  assert len(data)==size and hashlib.sha256(data).hexdigest()==sha
+                  assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==dims
+                  with open(f'release/disk-policies-{style}-{lang}.png','wb') as f: f.write(data)
+          PY2
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.9
+          sha=083abed19bdb7bd77f2986e7317d0c3c8b40c1f0
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/Melatonin/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - В настройках извлечения дисков длинные названия USB и SMB полностью переносятся на несколько строк, не перекрывая элементы управления.
+          - Политика отключения и кнопка «Отключить том» вынесены в понятную отдельную строку, адаптирующуюся к ширине окна. Элементы управления получили контекстные подписи для доступности.
+          - Политики отключения, защитные проверки и запрет принудительного извлечения не изменены.
+          ## English
+          - Long USB and SMB volume names wrap in Disk ejection settings without obscuring controls.
+          - The policy picker and explicit Disconnect volume button occupy an adaptive, separately labeled row with contextual accessibility labels.
+          - Existing disconnect policies, safety checks and the no-force rule are unchanged.
+          ## Screenshots / Скриншоты
+          Synthetic hosted native settings, not the owner's devices. Narrow windows scroll vertically by design.
+          ![Narrow settings in Russian](https://github.com/zel0th/Melatonin/releases/download/v0.1.9/disk-policies-narrow-light-ru.png)
+          ![Wide settings in Russian](https://github.com/zel0th/Melatonin/releases/download/v0.1.9/disk-policies-wide-dark-ru.png)
+          ## Verification
+          [Native Apple Silicon run](https://github.com/zel0th/Melatonin/actions/runs/53279306669): 38/38 tests, strict ad hoc signature and ARM64 archive checks, packaged-app smoke launch, native menu geometry and application lifetime, 43 manifest-verified screenshot assets. RU/EN native settings content measured exactly 680×460 in light appearance and 992×617 in dark appearance, screen-constrained from the preferred 1000×760 on a 1024×677 visible frame. Screenshots of long synthetic USB/SMB identities were inspected in both languages. No real disk disconnection was performed. Ad hoc signed, not Apple-notarized.
+          NOTES
+          gh release create "$tag" release/Melatonin-0.1.9-macOS-arm64.zip release/SHA256SUMS release/disk-policies-narrow-light-en.png release/disk-policies-wide-dark-en.png release/disk-policies-narrow-light-ru.png release/disk-policies-wide-dark-ru.png --target "$sha" --title 'Melatonin 0.1.9 — Adaptive disk settings' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/Melatonin/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.1.9" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/Melatonin/releases/"$rid"/assets > assets.json
+          jq -e 'length == 6 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh api repos/zel0th/Melatonin/releases/"$rid" | jq -e --arg sha "$sha" '.tag_name=="v0.1.9" and .target_commitish==$sha and .draft==true and .prerelease==true' >/dev/null
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/Melatonin/git/ref/tags/"$tag" > tag.json
+          tagtype=$(jq -er '.object.type' tag.json)
+          target=$(jq -er '.object.sha' tag.json)
+          if [[ "$tagtype" == tag ]]; then
+            target=$(gh api repos/zel0th/Melatonin/git/tags/"$target" --jq '.object.sha')
+          elif [[ "$tagtype" != commit ]]; then exit 1; fi
+          test "$target" = "$sha"
+          gh api repos/zel0th/Melatonin/releases/tags/"$tag" | jq -e --arg sha "$sha" '.target_commitish==$sha and .draft==false and .prerelease==true and (.assets|length)==6' >/dev/null
+          gh api repos/zel0th/Melatonin/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
