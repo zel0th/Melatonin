@@ -159,7 +159,23 @@ import Darwin
         let longNAS=NetworkMountRecord(policyID:"network:"+String(repeating:"d",count:64),mountPath:"/Volumes/"+longName,fileSystem:"smbfs",owner:501,fsid0:5,fsid1:6)!
         model.disks.setFixtureLocalVolumes([longUSB])
         model.disks.setFixtureNetworkVolumes([longNAS])
-        for (name,size,appearance) in [("disk-policies-narrow-light",NSSize(width:680,height:460),NSAppearance.Name.aqua),("disk-policies-wide-dark",NSSize(width:1000,height:760),NSAppearance.Name.darkAqua)]{
+        guard let settingsScreen=NSScreen.main ?? NSScreen.screens.first else {
+            throw CaptureError.menuGeometry("no display for disk settings fixture")
+        }
+        let visible=settingsScreen.visibleFrame
+        let chrome=NSWindow.frameRect(forContentRect:NSRect(x:0,y:0,width:100,height:100),
+            styleMask:[.titled,.closable,.miniaturizable,.resizable]).size
+        // Choose a reachable wide CONTENT size before opening the window.
+        // On a small hosted display AppKit clamps oversized titled windows.
+        // Never accept the clamped size after capture as the expected size.
+        let preferred=NSSize(width:1000,height:760)
+        let wide=NSSize(width:min(preferred.width,floor(visible.width-(chrome.width-100)-32)),
+                        height:min(preferred.height,floor(visible.height-(chrome.height-100)-32)))
+        guard wide.width>=900,wide.height>=550 else {
+            throw CaptureError.menuGeometry("display too small for wide settings fixture: visible \(visible.size), reachable \(wide), required at least 900x550")
+        }
+        print("Disk settings display visible=\(visible.size) chrome=\(chrome.width-100)x\(chrome.height-100) preferred=\(preferred) reachable wide=\(wide)")
+        for (name,size,appearance) in [("disk-policies-narrow-light",NSSize(width:680,height:460),NSAppearance.Name.aqua),("disk-policies-wide-dark",wide,NSAppearance.Name.darkAqua)]{
             try await shot(SettingsScreen(model:model,initialSection:.disks).environmentObject(model.disks).background(SettingsWindowBridge()),
                 name:name,size:size,title:L("settings"),directory:dir,appearance:appearance,exactContentSize:true)
         }
@@ -409,7 +425,15 @@ import Darwin
         } else {
             guard w.styleMask.contains(.resizable),w.collectionBehavior.contains(.fullScreenPrimary) else {throw CaptureError.wrongWindowStyle}
             if exactContentSize {
-                guard abs(host.bounds.width-size.width)<2,abs(host.bounds.height-size.height)<2 else{throw CaptureError.menuGeometry("settings host size did not remain at requested dimensions")}
+                let observed=host.bounds.size
+                let effective=host.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua])
+                print("Disk settings geometry \(name): requested=\(size) observed=\(observed) frame=\(w.frame) display=\(String(describing:w.screen?.visibleFrame)) appearance=\(String(describing:effective))")
+                guard effective==appearance else {
+                    throw CaptureError.menuGeometry("settings host \(name) appearance requested \(appearance), observed \(String(describing:effective))")
+                }
+                guard abs(observed.width-size.width)<2,abs(observed.height-size.height)<2 else {
+                    throw CaptureError.menuGeometry("settings host \(name) requested \(size), observed \(observed), frame \(w.frame), display \(String(describing:w.screen?.visibleFrame))")
+                }
             }
         }
         try saveWindow(w,name:name,directory:directory)
